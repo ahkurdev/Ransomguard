@@ -14,7 +14,9 @@ target/
 ransomguard-zones/
 docs/screenshots/
 tests/
-shared/state.*
+shared/state.json
+shared/state.lock
+shared/state.tmp
 shared/hashes.json
 initial_admin.txt
 .env
