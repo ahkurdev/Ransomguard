@@ -3,6 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    TZ=Asia/Jakarta \
     RANSOMGUARD_DATA_DIR=/srv/ransomguard/files \
     RANSOMGUARD_UPLOAD_DIR=/srv/ransomguard/files/uploads \
     RANSOMGUARD_BACKUP_DIR=/var/backups/ransomguard \
@@ -10,7 +11,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     RANSOMGUARD_SECRET_DIR=/etc/ransomguard \
     RANSOMGUARD_LOG_JSON=1
 
-RUN groupadd -g 1000 ransomguard \
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
+    && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 1000 ransomguard \
     && useradd -u 1000 -g ransomguard -m -s /usr/sbin/nologin ransomguard \
     && mkdir -p /opt/ransomguard /srv/ransomguard/files/uploads /var/backups/ransomguard /var/lib/ransomguard/state /etc/ransomguard \
     && chown -R ransomguard:ransomguard /srv/ransomguard /var/backups/ransomguard /var/lib/ransomguard /etc/ransomguard

@@ -52,7 +52,7 @@ class Detector:
 
         if self.is_canary(path):
             self.triggered = True
-            self.trigger_reason = "File jebakan canary tersentuh (FUCK YOU trap aktif)"
+            self.trigger_reason = "File jebakan canary tersentuh"
             self.trigger_file = path.name
             log.warning("DETEKSI: file canary berubah -> %s", path.name)
             return True

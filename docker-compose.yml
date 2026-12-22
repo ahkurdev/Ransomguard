@@ -13,6 +13,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
+      TZ: ${TZ:-Asia/Jakarta}
       POSTGRES_DB: ${POSTGRES_DB:-ransomguard}
       POSTGRES_USER: ${POSTGRES_USER:-ransomguard}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -32,6 +33,7 @@ services:
     build: .
     env_file: .env
     environment:
+      TZ: ${TZ:-Asia/Jakarta}
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
     depends_on:
       postgres:
@@ -51,6 +53,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      TZ: ${TZ:-Asia/Jakarta}
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
       RANSOMGUARD_COOKIE_SECURE: ${RANSOMGUARD_COOKIE_SECURE:-1}
       RANSOMGUARD_CLAMAV_HOST: ${RANSOMGUARD_CLAMAV_HOST:-}
@@ -75,6 +78,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      TZ: ${TZ:-Asia/Jakarta}
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
     depends_on:
       init:
@@ -100,6 +104,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      TZ: ${TZ:-Asia/Jakarta}
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
       RANSOMGUARD_SERVER_URL: http://dashboard:5000
     depends_on:
@@ -137,6 +142,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
+      TZ: ${TZ:-Asia/Jakarta}
       DOMAIN: ${DOMAIN:-localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro

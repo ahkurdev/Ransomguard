@@ -275,6 +275,8 @@ def login():
         prefill_user=prefill_user,
         csrf_token=_get_csrf(),
         key_fp=security.key_fingerprint(),
+        db_engine="PostgreSQL" if config.is_postgres() else "SQLite",
+        db_mode="MVCC" if config.is_postgres() else "WAL",
     )
 
 
@@ -308,6 +310,9 @@ def index():
         max_upload_mb=config.MAX_UPLOAD_MB,
         key_fp=security.key_fingerprint(),
         backup_key_fp=security.backup_key_fingerprint(),
+        db_engine="PostgreSQL" if config.is_postgres() else "SQLite",
+        db_mode="MVCC" if config.is_postgres() else "WAL",
+        db_file_label="postgresql://..." if config.is_postgres() else "ransomguard.db",
     )
 
 

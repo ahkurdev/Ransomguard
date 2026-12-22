@@ -268,7 +268,7 @@
 
         <div class="pitch">
           <h2>Zero-Trust <span>Canary Vault</span> &amp; Auto-Recovery.</h2>
-          <p>Sistem pertahanan ransomware berlapis dengan isolasi 4-zona fisik, penandatanganan kriptografis SHA-256 + HMAC-SHA256, database SQLite tamper-evident, serta pemantau Linux real-time.</p>
+          <p>Sistem pertahanan ransomware berlapis dengan isolasi 4-zona fisik, penandatanganan kriptografis SHA-256 + HMAC-SHA256, database {{ db_engine }} tamper-evident, serta pemantau Linux real-time.</p>
           <div class="pillars">
             <div class="pillar">
               <span class="pillar-dot"></span>
@@ -280,7 +280,7 @@
             </div>
             <div class="pillar azure">
               <span class="pillar-dot"></span>
-              <div><strong>SQLite Audit Chain</strong><span>WAL mode 0600 berantai hash SHA-256</span></div>
+              <div><strong>{{ db_engine }} Audit Chain</strong><span>{{ db_mode }} mode berantai hash SHA-256</span></div>
             </div>
             <div class="pillar">
               <span class="pillar-dot"></span>

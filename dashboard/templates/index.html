@@ -460,7 +460,7 @@
       </div>
       <div>
         <h1>RansomGuard</h1>
-        <span>SQLite · HMAC-256</span>
+        <span id="brand-db-sub">{{ db_engine }} · HMAC-256</span>
       </div>
     </div>
 
@@ -499,7 +499,7 @@
     <div class="side-footer">
       <div class="side-kv"><span>Operator</span><strong>{{ username }}</strong></div>
       <div class="side-kv"><span>Key FP</span><strong id="side-fp">{{ key_fp }}</strong></div>
-      <div class="side-kv"><span>Database</span><strong>SQLite WAL</strong></div>
+      <div class="side-kv"><span>Database</span><strong id="side-db-engine">{{ db_engine }} {{ db_mode }}</strong></div>
       <form method="post" action="/logout">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="logout-btn">
@@ -536,7 +536,7 @@
             <div class="hero-eyebrow">Live Threat Telemetry · Protected Storage</div>
             <div class="hero-word" id="status">AMAN</div>
             <p class="hero-sub" id="status-sub">
-              Seluruh 4 zona terisolasi aktif. Database SQLite WAL, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.
+              Seluruh 4 zona terisolasi aktif. Database {{ db_engine }} {{ db_mode }}, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.
             </p>
             <div class="hero-actions">
               <div class="seg" role="group" aria-label="Mode respons">
@@ -581,7 +581,7 @@
           <div class="kpi">
             <div class="kpi-top"><span class="kpi-label">Manifest &amp; Chain</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span></div>
             <div class="kpi-val" id="hmac-status">—</div>
-            <div class="kpi-sub" id="audit-meta">SQLite tamper-evident</div>
+            <div class="kpi-sub" id="audit-meta">{{ db_engine }} tamper-evident</div>
           </div>
           <div class="kpi">
             <div class="kpi-top"><span class="kpi-label">Linux Poller</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span></div>
@@ -589,9 +589,9 @@
             <div class="kpi-sub" id="poller-meta">Signed HMAC API</div>
           </div>
           <div class="kpi">
-            <div class="kpi-top"><span class="kpi-label">SQLite Database</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg></span></div>
+            <div class="kpi-top"><span class="kpi-label" id="db-card-label">{{ db_engine }} Database</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg></span></div>
             <div class="kpi-val c-info" id="db-size">—</div>
-            <div class="kpi-sub" id="db-meta">WAL · 0 baris</div>
+            <div class="kpi-sub" id="db-meta">{{ db_mode }} · 0 baris</div>
           </div>
           <div class="kpi">
             <div class="kpi-top"><span class="kpi-label">File Upload Aman</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span></div>
@@ -698,7 +698,7 @@
         <div class="card">
           <div class="card-head">
             <h2>Topologi Isolasi 4-Zona (Anti-Penyebaran Ransomware)</h2>
-            <span class="meta">Sistem ≠ Data/Upload ≠ Vault Backup RO ≠ SQLite &amp; Kunci</span>
+            <span class="meta" id="zone-meta">Sistem ≠ Data/Upload ≠ Vault Backup RO ≠ {{ db_engine }} &amp; Kunci</span>
           </div>
           <svg class="zone-svg" viewBox="0 0 920 205" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagram 4 zona terpisah">
             <defs>
@@ -739,8 +739,8 @@
 
             <rect x="718" y="28" width="186" height="148" rx="16" fill="url(#gViol)" stroke="rgba(167,139,250,.48)"/>
             <text x="736" y="58" fill="#a78bfa" font-family="monospace" font-size="11" font-weight="700">ZONA 4 · STATE</text>
-            <text x="736" y="84" fill="#eef1f6" font-family="sans-serif" font-size="15" font-weight="700">SQLite &amp; Kunci</text>
-            <text x="736" y="108" fill="#8b95a7" font-family="sans-serif" font-size="12">ransomguard.db</text>
+            <text x="736" y="84" fill="#eef1f6" font-family="sans-serif" font-size="15" font-weight="700" id="svg-db-title">{{ db_engine }} &amp; Kunci</text>
+            <text x="736" y="108" fill="#8b95a7" font-family="sans-serif" font-size="12" id="svg-db-file">{{ db_file_label }}</text>
             <text x="736" y="128" fill="#8b95a7" font-family="sans-serif" font-size="12">hmac.key (0600)</text>
             <text x="736" y="152" fill="#a78bfa" font-family="monospace" font-size="10">izin dir 0700</text>
           </svg>
@@ -748,7 +748,7 @@
             <div class="zcard z-info"><div class="ztag">1 · Kode Sistem (APP_DIR)</div><div class="zpath" id="z-app">{{ zones.app_dir }}</div><div class="zdesc">Hanya kode aplikasi (dashboard, agent, poller, simulator).</div></div>
             <div class="zcard z-warn"><div class="ztag">2 · Data &amp; Upload (DATA_DIR)</div><div class="zpath" id="z-data">{{ zones.data_dir }}</div><div class="zdesc">Folder pantau live &amp; file jebakan canary. Tidak memuat backup.</div></div>
             <div class="zcard"><div class="ztag">3 · Vault Backup (BACKUP_DIR)</div><div class="zpath" id="z-bak">{{ zones.backup_dir }}</div><div class="zdesc">Berada di luar DATA_DIR, seluruh file terkunci read-only (0444).</div></div>
-            <div class="zcard z-violet"><div class="ztag">4 · SQLite &amp; Secrets (STATE_DIR)</div><div class="zpath" id="z-state">{{ zones.state_dir }}</div><div class="zdesc">Database SQLite WAL, manifest HMAC, audit chain, kunci 256-bit.</div></div>
+            <div class="zcard z-violet"><div class="ztag" id="z4-tag">4 · {{ db_engine }} &amp; Secrets (STATE_DIR)</div><div class="zpath" id="z-state">{{ zones.state_dir }}</div><div class="zdesc" id="z4-desc">Database {{ db_engine }} {{ db_mode }}, manifest HMAC, audit chain, kunci 256-bit.</div></div>
           </div>
         </div>
       </section>
@@ -795,7 +795,7 @@
           </div>
 
           <div class="card">
-            <div class="card-head"><h2>Snapshot SQLite &amp; Vault</h2><button class="btn btn-ok btn-sm" onclick="snapshotDb()">Buat Snapshot DB</button></div>
+            <div class="card-head"><h2 id="snap-title">Snapshot {{ db_engine }} &amp; Vault</h2><button class="btn btn-ok btn-sm" onclick="snapshotDb()">Buat Snapshot DB</button></div>
             <div style="padding:18px 22px;display:flex;flex-direction:column;gap:10px">
               <div class="kv-row"><small>Backup Key Fingerprint</small><code>{{ backup_key_fp }}</code></div>
               <div class="kv-row"><small>Enkripsi Vault At-Rest</small><code id="set-enc">Fernet AES-128-CBC + HMAC-SHA256</code></div>
@@ -837,14 +837,14 @@
       <section class="tab-pane" id="tab-audit">
         <div class="card">
           <div class="card-head">
-            <h2>Audit Kriptografis &amp; Statistik SQLite</h2>
+            <h2 id="audit-title">Audit Kriptografis &amp; Statistik {{ db_engine }}</h2>
             <button class="btn btn-ok btn-sm" onclick="verifyCrypto()">Jalankan Audit Sekarang</button>
           </div>
           <div style="padding:18px 22px; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px" id="audit-cards">
             <div class="kv-row"><small>Algoritma Integritas</small><code>SHA-256 + HMAC-SHA256</code></div>
             <div class="kv-row"><small>Fingerprint Kunci HMAC</small><code id="a-fp">{{ key_fp }}</code></div>
-            <div class="kv-row"><small>Path Database SQLite</small><code id="a-dbpath">—</code></div>
-            <div class="kv-row"><small>Journal Mode / Ukuran</small><code id="a-dbinfo">—</code></div>
+            <div class="kv-row"><small id="a-dbpath-lbl">Path Database {{ db_engine }}</small><code id="a-dbpath">—</code></div>
+            <div class="kv-row"><small>Engine / Mode / Ukuran</small><code id="a-dbinfo">—</code></div>
             <div class="kv-row"><small>Jumlah Baris DB</small><code id="a-dbrows">—</code></div>
             <div class="kv-row"><small>Status Audit Chain</small><code id="a-chain">—</code></div>
           </div>
@@ -856,7 +856,7 @@
       <section class="tab-pane" id="tab-logs">
         <div class="card">
           <div class="card-head">
-            <h2>Log Kejadian &amp; Rantai Audit SQLite</h2>
+            <h2 id="logs-title">Log Kejadian &amp; Rantai Audit {{ db_engine }}</h2>
             <div class="filters">
               <button class="fpill on" data-lf="all">Semua</button>
               <button class="fpill" data-lf="deteksi">Deteksi</button>
@@ -902,17 +902,19 @@
 <script>
 const $ = id => document.getElementById(id);
 const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+let activeDbEngine = {{ db_engine|tojson }};
+let activeDbMode = {{ db_mode|tojson }};
 const TAB_TITLES = {
   overview: 'Ringkasan Pertahanan',
   vault: 'Brankas File Universal',
   zones: 'Arsitektur 4-Zona Isolasi',
   nodes: 'Multi-Node Linux Poller',
-  audit: 'Audit Kripto & SQLite',
+  audit: `Audit Kripto & ${activeDbEngine}`,
   logs: 'Log Audit Real-Time',
   settings: 'Pengaturan, RBAC & 2FA'
 };
 const SUBS = {
-  AMAN: 'Seluruh 4 zona terisolasi aktif. Database SQLite WAL, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.',
+  AMAN: `Seluruh 4 zona terisolasi aktif. Database ${activeDbEngine} ${activeDbMode}, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.`,
   SERANGAN: 'Peringatan! File jebakan canary tersentuh atau integritas berubah — agen sedang menghentikan pelaku dan memulihkan dari vault backup.',
   TERPULIHKAN: 'Pelaku dihentikan dan seluruh berkas (termasuk file upload) dipulihkan 100% dari vault backup terpisah.'
 };
@@ -1022,10 +1024,28 @@ async function refresh() {
     }
 
     if (s.db) {
+      activeDbEngine = s.db.engine || activeDbEngine;
+      activeDbMode = s.db.journal_mode || activeDbMode;
+      TAB_TITLES.audit = `Audit Kripto & ${activeDbEngine}`;
+      SUBS.AMAN = `Seluruh 4 zona terisolasi aktif. Database ${activeDbEngine} ${activeDbMode}, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.`;
+      if ($('brand-db-sub')) $('brand-db-sub').textContent = `${activeDbEngine} · HMAC-256`;
+      if ($('side-db-engine')) $('side-db-engine').textContent = `${activeDbEngine} ${activeDbMode}`;
+      if ($('db-card-label')) $('db-card-label').textContent = `${activeDbEngine} Database`;
+      if ($('zone-meta')) $('zone-meta').textContent = `Sistem ≠ Data/Upload ≠ Vault Backup RO ≠ ${activeDbEngine} & Kunci`;
+      if ($('svg-db-title')) $('svg-db-title').textContent = `${activeDbEngine} & Kunci`;
+      if ($('svg-db-file')) $('svg-db-file').textContent = activeDbEngine === 'PostgreSQL' ? 'postgresql://...' : 'ransomguard.db';
+      if ($('z4-tag')) $('z4-tag').textContent = `4 · ${activeDbEngine} & Secrets (STATE_DIR)`;
+      if ($('z4-desc')) $('z4-desc').textContent = `Database ${activeDbEngine} ${activeDbMode}, manifest HMAC, audit chain, kunci 256-bit.`;
+      if ($('snap-title')) $('snap-title').textContent = `Snapshot ${activeDbEngine} & Vault`;
+      if ($('audit-title')) $('audit-title').textContent = `Audit Kriptografis & Statistik ${activeDbEngine}`;
+      if ($('a-dbpath-lbl')) $('a-dbpath-lbl').textContent = `Path Database ${activeDbEngine}`;
+      if ($('logs-title')) $('logs-title').textContent = `Log Kejadian & Rantai Audit ${activeDbEngine}`;
+      $('audit-meta').textContent = s.audit_reason || `${activeDbEngine} tamper-evident`;
+
       $('db-size').textContent = fmtBytes(s.db.size_bytes);
-      $('db-meta').textContent = `${s.db.journal_mode} · ${s.db.files} file · ${s.db.audit_logs} log`;
+      $('db-meta').textContent = `${activeDbMode} · ${s.db.files} file · ${s.db.audit_logs} log`;
       $('a-dbpath').textContent = s.db.path;
-      $('a-dbinfo').textContent = `${s.db.journal_mode} · ${fmtBytes(s.db.size_bytes)} · v${s.db.schema_version}`;
+      $('a-dbinfo').textContent = `${activeDbEngine} · ${activeDbMode} · ${fmtBytes(s.db.size_bytes)} · v${s.db.schema_version}`;
       $('a-dbrows').textContent = `users=${s.db.users} | files=${s.db.files} | audits=${s.db.audit_logs} | nonces=${s.db.nonces} | nodes=${s.db.nodes}`;
       if ($('nav-nodes')) $('nav-nodes').textContent = s.db.nodes ?? 0;
       if ($('set-snaps')) $('set-snaps').textContent = `${s.db.snapshots ?? 0} snapshot read-only`;
@@ -1192,7 +1212,7 @@ function uploadFiles(fileList) {
     let data = {};
     try { data = JSON.parse(xhr.responseText); } catch (e) {}
     if (xhr.status >= 200 && xhr.status < 300) {
-      toast(`${data.count} file diunggah, dicatat di SQLite & dibackup read-only.`);
+      toast(`${data.count} file diunggah, dicatat di ${activeDbEngine} & dibackup read-only.`);
       loadFiles(); refresh();
     } else {
       toast(data.error || 'Upload gagal.', 'err');
@@ -1231,7 +1251,7 @@ async function verifyCrypto() {
   );
   $('audit-issues').innerHTML = (r.issues && r.issues.length)
     ? r.issues.map(x => `<div class="kv-row" style="border-color:rgba(255,90,101,.4);margin-top:8px"><small class="c-danger">${esc(x.zone)} · ${esc(x.file)}</small><code>${esc(x.reason)}</code></div>`).join('')
-    : '<div class="kv-row" style="border-color:rgba(34,211,138,.3)"><small class="c-ok">Status Audit Penuh</small><code>Seluruh berkas, backup vault, manifest HMAC &amp; audit chain SQLite UTUH 100%.</code></div>';
+    : `<div class="kv-row" style="border-color:rgba(34,211,138,.3)"><small class="c-ok">Status Audit Penuh</small><code>Seluruh berkas, backup vault, manifest HMAC &amp; audit chain ${esc(activeDbEngine)} UTUH 100%.</code></div>`;
   loadFiles(); refresh();
 }
 function exportLogs() {

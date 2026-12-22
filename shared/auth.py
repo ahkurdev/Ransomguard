@@ -126,7 +126,7 @@ def ensure_default_admin() -> tuple[str, str | None]:
             f"Ubah segera dengan: python -m shared.auth set-password {username} <PASSWORD_BARU>\n"
         )
         security._write_private_bytes(config.INITIAL_ADMIN_FILE, note.encode("utf-8"))
-        security.append_audit("auth", f"Akun admin awal '{username}' dibuat di SQLite", actor="system")
+        security.append_audit("auth", f"Akun admin awal '{username}' dibuat", actor="system")
         return username, password
 
 
@@ -364,22 +364,25 @@ def main() -> None:
     if cmd == "init":
         user, pwd = ensure_default_admin()
         if pwd:
-            print(f"Akun admin dibuat di SQLite: {user} / {pwd}")
+            print(f"Akun admin dibuat: {user} / {pwd}")
             print(f"Tersimpan aman di: {config.INITIAL_ADMIN_FILE}")
         else:
-            print(f"Akun admin sudah ada di SQLite: {user} ({config.DB_FILE})")
+            eng = "PostgreSQL" if config.is_postgres() else "SQLite"
+            print(f"Akun admin sudah ada di {eng}: {user}")
     elif cmd == "set-password":
         if len(sys.argv) < 4:
             print("Penggunaan: python -m shared.auth set-password <username> <password>", file=sys.stderr)
             sys.exit(1)
         set_password(sys.argv[2], sys.argv[3])
-        print(f"Password untuk '{sys.argv[2]}' berhasil diperbarui di SQLite.")
+        eng = "PostgreSQL" if config.is_postgres() else "SQLite"
+        print(f"Password untuk '{sys.argv[2]}' berhasil diperbarui di {eng}.")
     elif cmd == "show-initial":
         if config.INITIAL_ADMIN_FILE.exists():
             print(config.INITIAL_ADMIN_FILE.read_text(encoding="utf-8").strip())
         else:
             names = [u["username"] for u in list_users()]
-            print(f"Akun SQLite terdaftar: {', '.join(names)} (password ter-hash aman)." if names else "Belum ada akun.")
+            eng = "PostgreSQL" if config.is_postgres() else "SQLite"
+            print(f"Akun {eng} terdaftar: {', '.join(names)} (password ter-hash aman)." if names else "Belum ada akun.")
     else:
         print(f"Perintah tidak dikenal: {cmd}", file=sys.stderr)
         sys.exit(1)

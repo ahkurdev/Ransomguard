@@ -232,6 +232,10 @@ def _row_to_record(row: Any) -> dict[str, Any]:
     }
 
 
+def _db_label() -> str:
+    return "PostgreSQL" if config.is_postgres() else "SQLite"
+
+
 def _compute_manifest_hmac(files: dict[str, dict[str, Any]], updated_at: str) -> str:
     body = {
         "version": 4,
@@ -438,10 +442,10 @@ def load_manifest() -> tuple[dict[str, Any], bool, str]:
         "manifest_hmac": sig,
     }
     if not sig:
-        return manifest, False, "manifest_hmac belum ditandatangani di SQLite"
+        return manifest, False, f"manifest_hmac belum ditandatangani di {_db_label()}"
     expected = _compute_manifest_hmac(files, updated_at)
     if not compare_digest_safe(sig, expected):
-        return manifest, False, "manifest_hmac TIDAK VALID — kemungkinan SQLite dimanipulasi!"
+        return manifest, False, f"manifest_hmac TIDAK VALID — kemungkinan {_db_label()} dimanipulasi!"
     return manifest, True, "OK"
 
 
@@ -627,7 +631,7 @@ def verify_audit_chain() -> tuple[bool, int, str]:
         if not compare_digest_safe(row["entry_hmac"], hmac_sha256_hex(canon + "|" + row["entry_sha256"])):
             return False, len(rows), f"HMAC-SHA256 tidak cocok di seq #{row['seq']}"
         prev_hash = row["entry_sha256"]
-    return True, len(rows), f"{len(rows)} entri SQLite terverifikasi utuh"
+    return True, len(rows), f"{len(rows)} entri {_db_label()} terverifikasi utuh"
 
 
 # ---------------------------------------------------------------------------

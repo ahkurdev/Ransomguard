@@ -31,12 +31,13 @@ def main() -> None:
 
     res = verify_integrity_full()
     dstats = db.db_stats()
-    print("=== Audit Keamanan RansomGuard (SQLite + SHA-256 + HMAC-SHA256) ===")
+    eng = dstats["engine"]
+    print(f"=== Audit Keamanan RansomGuard ({eng} + SHA-256 + HMAC-SHA256) ===")
     print(f"  Isolasi Zona          : {iso_msg}")
     print(f"  DATA_DIR              : {config.DATA_DIR}")
     print(f"  BACKUP_DIR (Vault RO) : {config.BACKUP_DIR}")
     print(f"  STATE_DIR             : {config.STATE_DIR}")
-    print(f"  Database SQLite       : {dstats['path']} ({dstats['size_bytes']} B, {dstats['journal_mode']})")
+    print(f"  Database ({eng}) : {dstats['path']} ({dstats['size_bytes']} B, {dstats['journal_mode']})")
     print(f"  Baris DB              : users={dstats['users']}, files={dstats['files']}, audits={dstats['audit_logs']}, nodes={dstats['nodes']}, snapshots={dstats['snapshots']}")
     print(f"  HMAC Key Fingerprint  : {res['key_fingerprint']}")
     print(f"  Backup Key FP         : {res['backup_key_fingerprint']}")
