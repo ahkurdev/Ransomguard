@@ -237,3 +237,7 @@ Seluruh 12 skenario keamanan & end-to-end lulus pada WSL Ubuntu (Python 3.14, SQ
 - Serangan simulasi dihentikan otomatis setelah 1 berkas jebakan terenkripsi; **100%** berkas dummy, canary, dan upload pulih utuh
 - Modifikasi 1-byte terdeteksi seketika di `DATA_DIR` sementara vault `BACKUP_DIR` tetap 100% utuh
 - *Path guard* simulator menolak keras akses ke `BACKUP_DIR`
+
+## Lisensi
+
+Berlisensi ganda di bawah Apache License 2.0 atau MIT License, sesuai pilihan Anda. Lihat [LICENSE](LICENSE), [LICENSE-APACHE](LICENSE-APACHE), dan [LICENSE-MIT](LICENSE-MIT).
