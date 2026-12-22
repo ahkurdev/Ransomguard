@@ -1,0 +1,18 @@
+[Unit]
+Description=RansomGuard Real-Time Watcher & Auto-Recovery Agent
+After=network.target ransomguard-dashboard.service
+
+[Service]
+Type=simple
+User=ransomguard
+Group=ransomguard
+WorkingDirectory=/opt/ransomguard
+EnvironmentFile=/etc/ransomguard/ransomguard.env
+ExecStart=/opt/ransomguard/.venv/bin/python -u /opt/ransomguard/agent/watcher.py --mode polling --interval 1.0
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

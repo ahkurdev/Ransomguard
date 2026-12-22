@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<title>RansomGuard — Security Command Console</title>
+<style>
+  :root {
+    --bg: #05070a;
+    --sidebar: #080b10;
+    --surface: #0b0f16;
+    --surface-2: #101621;
+    --surface-3: #151d2b;
+    --line: rgba(255,255,255,.07);
+    --line-strong: rgba(255,255,255,.14);
+    --text: #eef1f6;
+    --muted: #8b95a7;
+    --faint: #556072;
+    --ok: #22d38a;
+    --ok-soft: rgba(34,211,138,.12);
+    --danger: #ff5a65;
+    --danger-soft: rgba(255,90,101,.12);
+    --info: #58a6ff;
+    --info-soft: rgba(88,166,255,.12);
+    --warn: #ffc85c;
+    --warn-soft: rgba(255,200,92,.12);
+    --violet: #a78bfa;
+    --radius-xl: 22px;
+    --radius-lg: 16px;
+    --radius-md: 12px;
+    --ease: cubic-bezier(.22,1,.36,1);
+    --mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    --sans: "Segoe UI Variable Display", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; color-scheme: dark; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(950px 460px at 88% -8%, var(--ambient-a, rgba(34,211,138,.08)), transparent 60%),
+      radial-gradient(760px 420px at 6% 108%, var(--ambient-b, rgba(88,166,255,.07)), transparent 62%);
+    transition: background .7s var(--ease);
+  }
+  body.s-serangan { --ambient-a: rgba(255,90,101,.16); --ambient-b: rgba(255,90,101,.08); }
+  body.s-terpulihkan { --ambient-a: rgba(88,166,255,.14); --ambient-b: rgba(34,211,138,.07); }
+
+  /* ---------- App Shell ---------- */
+  .app { display: grid; grid-template-columns: 248px 1fr; min-height: 100dvh; position: relative; z-index: 1; }
+
+  .sidebar {
+    background: rgba(8,11,16,.92);
+    backdrop-filter: blur(18px);
+    border-right: 1px solid var(--line);
+    padding: 20px 14px;
+    display: flex; flex-direction: column; gap: 22px;
+    position: sticky; top: 0; height: 100dvh;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; padding: 4px 8px; }
+  .brand-mark {
+    width: 38px; height: 38px; border-radius: 12px; flex: none;
+    background: linear-gradient(155deg, rgba(34,211,138,.22), rgba(34,211,138,.05));
+    border: 1px solid rgba(34,211,138,.36);
+    display: grid; place-items: center;
+    box-shadow: 0 0 22px rgba(34,211,138,.16);
+  }
+  .brand-mark svg { width: 20px; height: 20px; stroke: var(--ok); }
+  .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -.015em; }
+  .brand span { font-family: var(--mono); font-size: 9.5px; color: var(--ok); letter-spacing: .16em; text-transform: uppercase; display: block; margin-top: 1px; }
+
+  .nav-group { display: flex; flex-direction: column; gap: 4px; }
+  .nav-label {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--faint); padding: 0 10px 6px;
+  }
+  .nav-item {
+    appearance: none; width: 100%; border: 1px solid transparent; background: transparent;
+    color: var(--muted); font-family: var(--sans); font-size: 13.5px; font-weight: 500;
+    padding: 10px 12px; border-radius: 11px; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    transition: all .18s var(--ease); text-align: left;
+  }
+  .nav-item .left { display: flex; align-items: center; gap: 10px; }
+  .nav-item svg { width: 16px; height: 16px; stroke: currentColor; opacity: .82; }
+  .nav-item:hover { background: rgba(255,255,255,.04); color: var(--text); }
+  .nav-item.active {
+    background: linear-gradient(90deg, rgba(34,211,138,.12), rgba(34,211,138,.03));
+    border-color: rgba(34,211,138,.26);
+    color: var(--text); font-weight: 600;
+  }
+  .nav-item.active svg { stroke: var(--ok); opacity: 1; }
+  .nav-badge {
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    background: rgba(255,255,255,.06); padding: 2px 7px; border-radius: 99px;
+  }
+  .nav-item.active .nav-badge { color: var(--ok); background: var(--ok-soft); }
+
+  .side-footer {
+    margin-top: auto;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 14px; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .side-kv { display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+  .side-kv strong { color: var(--text); font-weight: 600; }
+  .logout-btn {
+    width: 100%; appearance: none; cursor: pointer;
+    font-family: var(--mono); font-size: 11px; font-weight: 600;
+    color: var(--danger); background: var(--danger-soft);
+    border: 1px solid rgba(255,90,101,.28); padding: 8px 10px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+    transition: background .18s;
+  }
+  .logout-btn:hover { background: rgba(255,90,101,.2); }
+
+  /* ---------- Main ---------- */
+  .main { display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 14px clamp(16px, 3vw, 32px);
+    background: rgba(5,7,10,.78); backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--line);
+  }
+  .tb-left { display: flex; align-items: center; gap: 12px; }
+  .menu-toggle {
+    display: none; appearance: none; border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--text); border-radius: 9px;
+    width: 34px; height: 34px; place-items: center; cursor: pointer;
+  }
+  .page-title { font-size: 16px; font-weight: 650; letter-spacing: -.015em; }
+  .page-sub { font-size: 11.5px; color: var(--faint); font-family: var(--mono); }
+  .tb-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+    padding: 5px 11px; border-radius: 99px;
+    border: 1px solid rgba(34,211,138,.3); background: var(--ok-soft); color: var(--ok);
+  }
+  .status-pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: blink 1.9s infinite; }
+  .status-pill.SERANGAN { border-color: rgba(255,90,101,.4); background: var(--danger-soft); color: var(--danger); }
+  .status-pill.TERPULIHKAN { border-color: rgba(88,166,255,.36); background: var(--info-soft); color: var(--info); }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+  .clock-chip {
+    font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--line);
+    padding: 5px 11px; border-radius: 99px; font-variant-numeric: tabular-nums;
+  }
+
+  .content { padding: clamp(16px, 2.6vw, 28px) clamp(16px, 3vw, 32px) 48px; max-width: 1400px; width: 100%; }
+  .tab-pane { display: none; animation: paneIn .32s var(--ease); }
+  .tab-pane.active { display: block; }
+  @keyframes paneIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  /* ---------- Cards ---------- */
+  .card {
+    background: linear-gradient(180deg, rgba(255,255,255,.022), rgba(255,255,255,.008));
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 12px 32px rgba(0,0,0,.22);
+    overflow: hidden;
+    margin-bottom: 18px;
+  }
+  .card-head {
+    padding: 16px 22px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .card-head h2 { font-size: 14.5px; font-weight: 650; letter-spacing: -.01em; display: flex; align-items: center; gap: 9px; }
+  .card-head .meta { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+  /* ---------- Hero Banner ---------- */
+  .hero {
+    padding: clamp(22px, 3.2vw, 34px) clamp(20px, 3.4vw, 36px);
+    display: grid; grid-template-columns: 1fr auto; gap: 28px; align-items: center;
+    position: relative;
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(560px 240px at 14% 0%, var(--hero-glow, rgba(34,211,138,.12)), transparent 65%);
+  }
+  .hero.SERANGAN { --hero-glow: rgba(255,90,101,.18); border-color: rgba(255,90,101,.34); }
+  .hero.TERPULIHKAN { --hero-glow: rgba(88,166,255,.16); border-color: rgba(88,166,255,.32); }
+  .hero > * { position: relative; }
+  .hero-eyebrow { font-family: var(--mono); font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .hero-word { font-size: clamp(30px, 4.4vw, 48px); font-weight: 750; letter-spacing: -.035em; line-height: 1.06; margin-top: 8px; }
+  .hero.AMAN .hero-word { color: var(--ok); }
+  .hero.SERANGAN .hero-word { color: var(--danger); }
+  .hero.TERPULIHKAN .hero-word { color: var(--info); }
+  .hero-sub { font-size: 13.8px; color: var(--muted); margin-top: 9px; max-width: 60ch; line-height: 1.55; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 20px; align-items: center; }
+
+  .radar {
+    width: clamp(112px, 13vw, 148px); aspect-ratio: 1;
+    border-radius: 50%; position: relative; display: grid; place-items: center;
+    background: radial-gradient(circle, rgba(34,211,138,.09) 0%, transparent 68%);
+    border: 1px solid rgba(34,211,138,.25);
+  }
+  .hero.SERANGAN .radar { border-color: rgba(255,90,101,.4); background: radial-gradient(circle, rgba(255,90,101,.14) 0%, transparent 68%); }
+  .hero.TERPULIHKAN .radar { border-color: rgba(88,166,255,.36); background: radial-gradient(circle, rgba(88,166,255,.12) 0%, transparent 68%); }
+  .radar::before, .radar::after {
+    content: ""; position: absolute; border-radius: 50%; border: 1px solid currentColor; opacity: .18;
+    animation: ripple 3s ease-out infinite;
+  }
+  .radar::before { inset: -8px; color: var(--ok); }
+  .radar::after { inset: -18px; color: var(--ok); animation-delay: 1.2s; }
+  .hero.SERANGAN .radar::before, .hero.SERANGAN .radar::after { color: var(--danger); animation-duration: 1.4s; }
+  .hero.TERPULIHKAN .radar::before, .hero.TERPULIHKAN .radar::after { color: var(--info); }
+  @keyframes ripple { 0% { transform: scale(.86); opacity: .45; } 100% { transform: scale(1.16); opacity: 0; } }
+  .radar-core {
+    width: 66%; height: 66%; border-radius: 50%;
+    background: var(--surface-2); border: 1px solid var(--line-strong);
+    display: grid; place-items: center;
+  }
+  .radar-core svg { width: 48%; height: 48%; stroke: var(--ok); }
+  .hero.SERANGAN .radar-core svg { stroke: var(--danger); }
+  .hero.TERPULIHKAN .radar-core svg { stroke: var(--info); }
+
+  /* ---------- Buttons & Switches ---------- */
+  .btn {
+    appearance: none; cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 7px;
+    font-family: var(--sans); font-size: 12.8px; font-weight: 600;
+    padding: 9px 15px; border-radius: 10px;
+    border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text);
+    transition: all .16s var(--ease); white-space: nowrap;
+  }
+  .btn svg { width: 15px; height: 15px; stroke: currentColor; }
+  .btn:hover { background: var(--surface-3); border-color: rgba(255,255,255,.22); transform: translateY(-1px); }
+  .btn:active { transform: scale(.975); }
+  .btn:disabled { opacity: .36; cursor: not-allowed; transform: none; }
+  .btn-ok { background: var(--ok-soft); border-color: rgba(34,211,138,.36); color: #b7ffde; }
+  .btn-ok:hover { background: rgba(34,211,138,.2); }
+  .btn-danger { background: var(--danger-soft); border-color: rgba(255,90,101,.36); color: #ffc2c7; }
+  .btn-danger:hover { background: rgba(255,90,101,.2); }
+  .btn-info { background: var(--info-soft); border-color: rgba(88,166,255,.34); color: #c7e2ff; }
+  .btn-info:hover { background: rgba(88,166,255,.2); }
+  .btn-sm { font-size: 11.2px; padding: 5px 10px; border-radius: 8px; font-family: var(--mono); }
+  .seg {
+    display: inline-flex; background: var(--surface-2); border: 1px solid var(--line-strong);
+    border-radius: 10px; padding: 3px;
+  }
+  .seg button {
+    appearance: none; border: none; background: transparent; cursor: pointer;
+    color: var(--muted); font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em;
+    text-transform: uppercase; padding: 6px 12px; border-radius: 7px; transition: all .18s;
+  }
+  .seg button.on { background: var(--ok-soft); color: var(--ok); }
+  .seg button.on.manual-on { background: var(--warn-soft); color: var(--warn); }
+
+  /* ---------- KPI Grid ---------- */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 17px 19px;
+    transition: border-color .2s, transform .2s var(--ease);
+    position: relative;
+  }
+  .kpi:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+  .kpi-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .kpi-label { font-family: var(--mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+  .kpi-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,.04); color: var(--muted); }
+  .kpi-ico svg { width: 15px; height: 15px; stroke: currentColor; }
+  .kpi-val { font-family: var(--mono); font-size: 23px; font-weight: 700; margin-top: 10px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .kpi-sub { font-size: 11.5px; color: var(--faint); margin-top: 5px; }
+  .bar { height: 4px; border-radius: 99px; background: rgba(255,255,255,.07); margin-top: 10px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 99px; background: linear-gradient(90deg, var(--info), var(--ok)); transition: width .6s var(--ease); }
+  .c-ok { color: var(--ok); } .c-danger { color: var(--danger); } .c-info { color: var(--info); } .c-warn { color: var(--warn); }
+
+  /* ---------- Two-col overview ---------- */
+  .two-col { display: grid; grid-template-columns: 1.2fr .8fr; gap: 16px; }
+
+  /* ---------- Dropzone & Files ---------- */
+  .drop-wrap { padding: 18px 22px; }
+  .dropzone {
+    border: 1.5px dashed rgba(255,255,255,.16);
+    background: radial-gradient(500px 160px at 50% 0%, rgba(88,166,255,.06), transparent 70%), var(--surface-2);
+    border-radius: 16px;
+    padding: 30px 20px;
+    text-align: center; cursor: pointer;
+    transition: all .2s var(--ease);
+  }
+  .dropzone:hover, .dropzone.drag {
+    border-color: var(--ok);
+    background: radial-gradient(500px 180px at 50% 0%, rgba(34,211,138,.12), transparent 70%), var(--surface-2);
+  }
+  .dz-ico {
+    width: 46px; height: 46px; border-radius: 14px; margin: 0 auto 12px;
+    background: var(--info-soft); border: 1px solid rgba(88,166,255,.3);
+    display: grid; place-items: center; color: var(--info);
+  }
+  .dz-ico svg { width: 22px; height: 22px; stroke: currentColor; }
+  .dropzone strong { font-size: 14.5px; display: block; }
+  .dropzone p { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .up-progress { display: none; margin-top: 12px; }
+  .up-progress.on { display: block; }
+  .up-track { height: 6px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .up-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--info), var(--ok)); transition: width .15s; }
+  .up-label { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between; }
+
+  .toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 12px 22px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    background: rgba(255,255,255,.012);
+  }
+  .search {
+    background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text);
+    font-family: var(--sans); font-size: 12.8px; padding: 7px 12px; border-radius: 9px;
+    min-width: 220px; outline: none;
+  }
+  .search:focus { border-color: rgba(34,211,138,.55); }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .fpill {
+    appearance: none; cursor: pointer; font-family: var(--mono); font-size: 10.5px;
+    padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); transition: all .15s;
+  }
+  .fpill:hover { border-color: var(--line-strong); color: var(--text); }
+  .fpill.on { background: var(--ok-soft); border-color: rgba(34,211,138,.36); color: var(--ok); }
+
+  .file-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 12px; padding: 18px 22px;
+  }
+  .fcard {
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px;
+    overflow: hidden; transition: all .18s var(--ease); display: flex; flex-direction: column;
+  }
+  .fcard:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+  .fcard-prev {
+    height: 128px; background: #070a0f; display: grid; place-items: center;
+    border-bottom: 1px solid var(--line); overflow: hidden; cursor: pointer;
+  }
+  .fcard-prev img { width: 100%; height: 100%; object-fit: cover; }
+  .fcard-body { padding: 12px; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .fcard-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fcard-meta { font-family: var(--mono); font-size: 10.5px; color: var(--faint); display: flex; justify-content: space-between; }
+  .fcard-actions { display: flex; gap: 6px; margin-top: auto; }
+
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 12.6px; }
+  th {
+    font-family: var(--mono); font-size: 9.8px; font-weight: 600; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--faint); text-align: left;
+    padding: 11px 18px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.01);
+  }
+  td { padding: 11px 18px; border-bottom: 1px solid rgba(255,255,255,.04); color: var(--muted); vertical-align: middle; }
+  tbody tr:hover { background: rgba(255,255,255,.018); }
+  tbody tr:last-child td { border-bottom: none; }
+  td.mono { font-family: var(--mono); font-size: 11.4px; color: var(--text); }
+  .thumb { width: 38px; height: 38px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-strong); background: #000; }
+  .badge {
+    font-family: var(--mono); font-size: 9.8px; font-weight: 600; letter-spacing: .07em;
+    padding: 3px 8px; border-radius: 99px; border: 1px solid; text-transform: uppercase;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .b-deteksi    { color: var(--danger); border-color: rgba(255,90,101,.36); background: var(--danger-soft); }
+  .b-respons    { color: var(--warn); border-color: rgba(255,200,92,.34); background: var(--warn-soft); }
+  .b-pemulihan  { color: var(--info); border-color: rgba(88,166,255,.34); background: var(--info-soft); }
+  .b-verifikasi, .b-ok { color: var(--ok); border-color: rgba(34,211,138,.34); background: var(--ok-soft); }
+  .b-auth       { color: var(--violet); border-color: rgba(167,139,250,.34); background: rgba(167,139,250,.11); }
+  .b-info       { color: var(--muted); border-color: var(--line-strong); background: rgba(255,255,255,.03); }
+  .hash-btn {
+    appearance: none; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted);
+    font-family: var(--mono); font-size: 10.4px; padding: 3px 7px; border-radius: 6px; cursor: pointer;
+  }
+  .hash-btn:hover { color: var(--text); border-color: var(--line-strong); }
+  .empty { text-align: center; color: var(--faint); padding: 28px !important; font-size: 12.8px; }
+
+  /* ---------- Zones Diagram ---------- */
+  .zone-svg { width: 100%; height: auto; display: block; padding: 14px 20px 6px; }
+  .zones-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; padding: 12px 22px 22px; }
+  .zcard {
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px;
+  }
+  .zcard .ztag { font-family: var(--mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--ok); }
+  .zcard.z-warn .ztag { color: var(--warn); }
+  .zcard.z-info .ztag { color: var(--info); }
+  .zcard.z-violet .ztag { color: var(--violet); }
+  .zcard .zpath { font-family: var(--mono); font-size: 11.4px; color: var(--text); margin-top: 7px; word-break: break-all; }
+  .zcard .zdesc { font-size: 11.8px; color: var(--faint); margin-top: 6px; line-height: 1.4; }
+
+  /* ---------- Modal & Toast ---------- */
+  .modal-back {
+    display: none; position: fixed; inset: 0; z-index: 60;
+    background: rgba(0,0,0,.72); backdrop-filter: blur(8px);
+    place-items: center; padding: 20px;
+  }
+  .modal-back.open { display: grid; }
+  .modal {
+    width: 100%; max-width: 580px; background: var(--surface);
+    border: 1px solid var(--line-strong); border-radius: 20px; overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0,0,0,.7);
+    animation: paneIn .24s var(--ease);
+  }
+  .modal-body { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
+  .kv-row { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .kv-row small { display: block; font-family: var(--mono); font-size: 9.8px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); margin-bottom: 4px; }
+  .kv-row code { font-family: var(--mono); font-size: 11.4px; color: var(--text); word-break: break-all; }
+  .modal-foot { padding: 14px 22px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+  .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 80; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    background: #111824; border: 1px solid var(--line-strong); color: var(--text);
+    padding: 11px 16px; border-radius: 12px; font-size: 12.8px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.55);
+    display: flex; align-items: center; gap: 9px;
+    animation: paneIn .22s var(--ease);
+    max-width: 380px;
+  }
+  .toast.ok { border-color: rgba(34,211,138,.45); }
+  .toast.err { border-color: rgba(255,90,101,.48); }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 1100px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .two-col { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 820px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar {
+      position: fixed; left: 0; top: 0; bottom: 0; z-index: 50; width: 256px;
+      transform: translateX(-100%); transition: transform .25s var(--ease);
+    }
+    .sidebar.open { transform: translateX(0); box-shadow: 24px 0 60px rgba(0,0,0,.65); }
+    .menu-toggle { display: grid; }
+    .hero { grid-template-columns: 1fr; }
+    .radar { width: 96px; }
+  }
+  @media (max-width: 520px) {
+    .kpi-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body class="s-aman">
+
+<div class="app">
+  <!-- Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/>
+          <path d="M9.5 12l2 2 3.5-4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>RansomGuard</h1>
+        <span>SQLite · HMAC-256</span>
+      </div>
+    </div>
+
+    <nav class="nav-group">
+      <div class="nav-label">Command Center</div>
+      <button class="nav-item active" data-tab="overview">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Ringkasan</span>
+        <span class="nav-badge" id="nav-status">OK</span>
+      </button>
+      <button class="nav-item" data-tab="vault">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Brankas File</span>
+        <span class="nav-badge" id="nav-uploads">0</span>
+      </button>
+      <button class="nav-item" data-tab="zones">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>4-Zona Isolasi</span>
+        <span class="nav-badge">4</span>
+      </button>
+      <button class="nav-item" data-tab="audit">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>Audit &amp; Kripto</span>
+        <span class="nav-badge" id="nav-hmac">HMAC</span>
+      </button>
+      <button class="nav-item" data-tab="logs">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Log Audit</span>
+        <span class="nav-badge" id="nav-logs">0</span>
+      </button>
+    </nav>
+
+    <div class="side-footer">
+      <div class="side-kv"><span>Operator</span><strong>{{ username }}</strong></div>
+      <div class="side-kv"><span>Key FP</span><strong id="side-fp">{{ key_fp }}</strong></div>
+      <div class="side-kv"><span>Database</span><strong>SQLite WAL</strong></div>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="logout-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Keluar Aman
+        </button>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <div class="main">
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="menu-toggle" id="menu-toggle" aria-label="Menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div>
+          <div class="page-title" id="page-title">Ringkasan Pertahanan</div>
+          <div class="page-sub">RansomGuard · 4-Zone Canary Vault &amp; Auto-Recovery</div>
+        </div>
+      </div>
+      <div class="tb-right">
+        <span class="status-pill" id="top-pill"><i></i><span id="top-status">AMAN</span></span>
+        <span class="clock-chip" id="clock">--:--:--</span>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- ==================== TAB: OVERVIEW ==================== -->
+      <section class="tab-pane active" id="tab-overview">
+        <div class="card hero AMAN" id="hero">
+          <div>
+            <div class="hero-eyebrow">Live Threat Telemetry · Protected Storage</div>
+            <div class="hero-word" id="status">AMAN</div>
+            <p class="hero-sub" id="status-sub">
+              Seluruh 4 zona terisolasi aktif. Database SQLite WAL, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.
+            </p>
+            <div class="hero-actions">
+              <div class="seg" role="group" aria-label="Mode respons">
+                <button id="mode-auto" class="on" onclick="setMode('auto')">Auto</button>
+                <button id="mode-manual" onclick="setMode('manual')">Manual</button>
+              </div>
+              <button class="btn btn-ok" onclick="verifyCrypto()">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                Audit Kripto
+              </button>
+              <button class="btn btn-danger" id="btn-attack" onclick="sendCmd('attack')">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                Simulasi Serangan
+              </button>
+              <button class="btn btn-ok" id="btn-respond" onclick="sendCmd('respond')" disabled>Pulihkan</button>
+              <button class="btn btn-info" onclick="sendCmd('reset')">Reset Demo</button>
+            </div>
+          </div>
+          <div class="radar" aria-hidden="true">
+            <div class="radar-core">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/>
+                <path d="M9.5 12l2 2 3.5-4"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">Integritas DATA_DIR</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span></div>
+            <div class="kpi-val" id="integrity">—</div>
+            <div class="bar"><i id="integrity-fill"></i></div>
+            <div class="kpi-sub">SHA-256 + HMAC-SHA256</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">Vault Backup (RO)</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span></div>
+            <div class="kpi-val" id="backup-integrity">—</div>
+            <div class="bar"><i id="backup-fill"></i></div>
+            <div class="kpi-sub">Terpisah · mode 0444</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">Manifest &amp; Chain</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span></div>
+            <div class="kpi-val" id="hmac-status">—</div>
+            <div class="kpi-sub" id="audit-meta">SQLite tamper-evident</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">Linux Poller</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span></div>
+            <div class="kpi-val" id="poller-status" style="font-size:18px">Menunggu…</div>
+            <div class="kpi-sub" id="poller-meta">Signed HMAC API</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">SQLite Database</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg></span></div>
+            <div class="kpi-val c-info" id="db-size">—</div>
+            <div class="kpi-sub" id="db-meta">WAL · 0 baris</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">File Upload Aman</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span></div>
+            <div class="kpi-val c-info" id="upload-count">0</div>
+            <div class="kpi-sub">Semua tipe file didukung</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">Canary Jebakan</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z"/><line x1="12" y1="9" x2="12" y2="13"/></svg></span></div>
+            <div class="kpi-val c-ok" id="canary-count">0</div>
+            <div class="kpi-sub">dari <span id="total-files">0</span> berkas terlindungi</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span class="kpi-label">PID / Terkunci</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg></span></div>
+            <div class="kpi-val" id="pid-enc">—</div>
+            <div class="kpi-sub">Pelaku dihentikan · terkunci</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <h2>Aktivitas Keamanan Terbaru</h2>
+              <button class="btn btn-sm" onclick="switchTab('logs')">Lihat Semua</button>
+            </div>
+            <div style="overflow-x:auto">
+              <table>
+                <thead><tr><th>Waktu</th><th>Jenis</th><th>Keterangan</th></tr></thead>
+                <tbody id="recent-events"><tr><td colspan="3" class="empty">Menunggu kejadian…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Unggah Cepat ke Brankas</h2>
+              <button class="btn btn-sm" onclick="switchTab('vault')">Kelola File</button>
+            </div>
+            <div class="drop-wrap">
+              <div class="dropzone" onclick="document.getElementById('file-input').click()" id="dz-mini">
+                <div class="dz-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
+                <strong>Seret file apa pun ke sini</strong>
+                <p>Gambar, PDF, ZIP, dokumen, biner — maks {{ max_upload_mb }} MB.</p>
+              </div>
+              <div class="up-progress" id="up-prog-mini">
+                <div class="up-track"><div class="up-fill" id="up-fill-mini"></div></div>
+                <div class="up-label"><span id="up-lbl-mini">Mengunggah…</span><span id="up-pct-mini">0%</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: VAULT ==================== -->
+      <section class="tab-pane" id="tab-vault">
+        <div class="card">
+          <div class="card-head">
+            <h2>Brankas Upload Universal (Semua Jenis File)</h2>
+            <span class="meta">maks {{ max_upload_mb }} MB · SHA-256 + HMAC-SHA256 + Backup Vault RO</span>
+          </div>
+          <div class="drop-wrap">
+            <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+              <div class="dz-ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
+              <strong>Klik atau seret banyak file sekaligus untuk diunggah &amp; diamankan</strong>
+              <p>Otomatis di-hash SHA-256, ditandatangani HMAC-SHA256, dicatat di SQLite, dan disalin read-only ke vault backup terpisah.</p>
+              <input id="file-input" type="file" multiple hidden>
+            </div>
+            <div class="up-progress" id="up-prog">
+              <div class="up-track"><div class="up-fill" id="up-fill"></div></div>
+              <div class="up-label"><span id="up-lbl">Mengunggah…</span><span id="up-pct">0%</span></div>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <input class="search" id="file-search" placeholder="Cari nama file atau hash SHA-256…">
+            <div class="filters">
+              <button class="fpill on" data-ff="all">Semua</button>
+              <button class="fpill" data-ff="image">Gambar</button>
+              <button class="fpill" data-ff="other">Non-Gambar</button>
+              <button class="fpill" data-ff="issue">Anomali</button>
+              <div class="seg" style="margin-left:6px">
+                <button id="view-table" class="on" onclick="setFileView('table')">Tabel</button>
+                <button id="view-grid" onclick="setFileView('grid')">Grid</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="files-table-wrap" style="overflow-x:auto">
+            <table>
+              <thead><tr><th>Preview</th><th>Nama File</th><th>Ukuran</th><th>SHA-256 / HMAC</th><th>Proteksi</th><th>Aksi</th></tr></thead>
+              <tbody id="files-tbody"><tr><td colspan="6" class="empty">Belum ada file yang diunggah.</td></tr></tbody>
+            </table>
+          </div>
+          <div id="files-grid" class="file-grid" style="display:none"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: ZONES ==================== -->
+      <section class="tab-pane" id="tab-zones">
+        <div class="card">
+          <div class="card-head">
+            <h2>Topologi Isolasi 4-Zona (Anti-Penyebaran Ransomware)</h2>
+            <span class="meta">Sistem ≠ Data/Upload ≠ Vault Backup RO ≠ SQLite &amp; Kunci</span>
+          </div>
+          <svg class="zone-svg" viewBox="0 0 920 205" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagram 4 zona terpisah">
+            <defs>
+              <linearGradient id="gOk" x1="0" x2="1"><stop offset="0" stop-color="#22d38a" stop-opacity=".25"/><stop offset="1" stop-color="#22d38a" stop-opacity=".06"/></linearGradient>
+              <linearGradient id="gBlue" x1="0" x2="1"><stop offset="0" stop-color="#58a6ff" stop-opacity=".25"/><stop offset="1" stop-color="#58a6ff" stop-opacity=".06"/></linearGradient>
+              <linearGradient id="gWarn" x1="0" x2="1"><stop offset="0" stop-color="#ffc85c" stop-opacity=".22"/><stop offset="1" stop-color="#ffc85c" stop-opacity=".05"/></linearGradient>
+              <linearGradient id="gViol" x1="0" x2="1"><stop offset="0" stop-color="#a78bfa" stop-opacity=".22"/><stop offset="1" stop-color="#a78bfa" stop-opacity=".05"/></linearGradient>
+            </defs>
+            <rect x="16" y="28" width="196" height="148" rx="16" fill="url(#gBlue)" stroke="rgba(88,166,255,.45)"/>
+            <text x="34" y="58" fill="#58a6ff" font-family="monospace" font-size="11" font-weight="700">ZONA 1 · APP_DIR</text>
+            <text x="34" y="84" fill="#eef1f6" font-family="sans-serif" font-size="15" font-weight="700">Kode Sistem</text>
+            <text x="34" y="108" fill="#8b95a7" font-family="sans-serif" font-size="12">Flask Dashboard</text>
+            <text x="34" y="128" fill="#8b95a7" font-family="sans-serif" font-size="12">Watcher &amp; Poller</text>
+            <text x="34" y="152" fill="#556072" font-family="monospace" font-size="10">tanpa file user</text>
+
+            <path d="M214 102 L248 102" stroke="rgba(255,255,255,.28)" stroke-width="2" stroke-dasharray="4 4"/>
+            <text x="220" y="92" fill="#8b95a7" font-family="monospace" font-size="9">watch</text>
+
+            <rect x="250" y="28" width="196" height="148" rx="16" fill="url(#gWarn)" stroke="rgba(255,200,92,.45)"/>
+            <text x="268" y="58" fill="#ffc85c" font-family="monospace" font-size="11" font-weight="700">ZONA 2 · DATA_DIR</text>
+            <text x="268" y="84" fill="#eef1f6" font-family="sans-serif" font-size="15" font-weight="700">Data &amp; Upload</text>
+            <text x="268" y="108" fill="#8b95a7" font-family="sans-serif" font-size="12">uploads/ + dummy</text>
+            <text x="268" y="128" fill="#8b95a7" font-family="sans-serif" font-size="12">4 canary traps</text>
+            <text x="268" y="152" fill="#ffc85c" font-family="monospace" font-size="10">izin 0750</text>
+
+            <path d="M448 102 L482 102" stroke="rgba(34,211,138,.55)" stroke-width="2"/>
+            <text x="451" y="92" fill="#22d38a" font-family="monospace" font-size="9">RO copy</text>
+
+            <rect x="484" y="28" width="196" height="148" rx="16" fill="url(#gOk)" stroke="rgba(34,211,138,.5)"/>
+            <text x="502" y="58" fill="#22d38a" font-family="monospace" font-size="11" font-weight="700">ZONA 3 · BACKUP_DIR</text>
+            <text x="502" y="84" fill="#eef1f6" font-family="sans-serif" font-size="15" font-weight="700">Vault Backup</text>
+            <text x="502" y="108" fill="#8b95a7" font-family="sans-serif" font-size="12">Di luar DATA_DIR</text>
+            <text x="502" y="128" fill="#8b95a7" font-family="sans-serif" font-size="12">Anti-ransomware</text>
+            <text x="502" y="152" fill="#22d38a" font-family="monospace" font-size="10">file chmod 0444</text>
+
+            <path d="M682 102 L716 102" stroke="rgba(167,139,250,.5)" stroke-width="2" stroke-dasharray="4 4"/>
+            <text x="687" y="92" fill="#a78bfa" font-family="monospace" font-size="9">HMAC</text>
+
+            <rect x="718" y="28" width="186" height="148" rx="16" fill="url(#gViol)" stroke="rgba(167,139,250,.48)"/>
+            <text x="736" y="58" fill="#a78bfa" font-family="monospace" font-size="11" font-weight="700">ZONA 4 · STATE</text>
+            <text x="736" y="84" fill="#eef1f6" font-family="sans-serif" font-size="15" font-weight="700">SQLite &amp; Kunci</text>
+            <text x="736" y="108" fill="#8b95a7" font-family="sans-serif" font-size="12">ransomguard.db</text>
+            <text x="736" y="128" fill="#8b95a7" font-family="sans-serif" font-size="12">hmac.key (0600)</text>
+            <text x="736" y="152" fill="#a78bfa" font-family="monospace" font-size="10">izin dir 0700</text>
+          </svg>
+          <div class="zones-grid">
+            <div class="zcard z-info"><div class="ztag">1 · Kode Sistem (APP_DIR)</div><div class="zpath" id="z-app">{{ zones.app_dir }}</div><div class="zdesc">Hanya kode aplikasi (dashboard, agent, poller, simulator).</div></div>
+            <div class="zcard z-warn"><div class="ztag">2 · Data &amp; Upload (DATA_DIR)</div><div class="zpath" id="z-data">{{ zones.data_dir }}</div><div class="zdesc">Folder pantau live &amp; file jebakan canary. Tidak memuat backup.</div></div>
+            <div class="zcard"><div class="ztag">3 · Vault Backup (BACKUP_DIR)</div><div class="zpath" id="z-bak">{{ zones.backup_dir }}</div><div class="zdesc">Berada di luar DATA_DIR, seluruh file terkunci read-only (0444).</div></div>
+            <div class="zcard z-violet"><div class="ztag">4 · SQLite &amp; Secrets (STATE_DIR)</div><div class="zpath" id="z-state">{{ zones.state_dir }}</div><div class="zdesc">Database SQLite WAL, manifest HMAC, audit chain, kunci 256-bit.</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: AUDIT ==================== -->
+      <section class="tab-pane" id="tab-audit">
+        <div class="card">
+          <div class="card-head">
+            <h2>Audit Kriptografis &amp; Statistik SQLite</h2>
+            <button class="btn btn-ok btn-sm" onclick="verifyCrypto()">Jalankan Audit Sekarang</button>
+          </div>
+          <div style="padding:18px 22px; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px" id="audit-cards">
+            <div class="kv-row"><small>Algoritma Integritas</small><code>SHA-256 + HMAC-SHA256</code></div>
+            <div class="kv-row"><small>Fingerprint Kunci HMAC</small><code id="a-fp">{{ key_fp }}</code></div>
+            <div class="kv-row"><small>Path Database SQLite</small><code id="a-dbpath">—</code></div>
+            <div class="kv-row"><small>Journal Mode / Ukuran</small><code id="a-dbinfo">—</code></div>
+            <div class="kv-row"><small>Jumlah Baris DB</small><code id="a-dbrows">—</code></div>
+            <div class="kv-row"><small>Status Audit Chain</small><code id="a-chain">—</code></div>
+          </div>
+          <div id="audit-issues" style="padding:0 22px 20px"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: LOGS ==================== -->
+      <section class="tab-pane" id="tab-logs">
+        <div class="card">
+          <div class="card-head">
+            <h2>Log Kejadian &amp; Rantai Audit SQLite</h2>
+            <div class="filters">
+              <button class="fpill on" data-lf="all">Semua</button>
+              <button class="fpill" data-lf="deteksi">Deteksi</button>
+              <button class="fpill" data-lf="respons">Respons</button>
+              <button class="fpill" data-lf="pemulihan">Pemulihan</button>
+              <button class="fpill" data-lf="verifikasi">Verifikasi</button>
+              <button class="fpill" data-lf="auth">Auth</button>
+              <button class="fpill" data-lf="info">Info</button>
+              <button class="btn btn-sm" onclick="exportLogs()">Ekspor JSON</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <input class="search" id="log-search" placeholder="Cari pesan, berkas, atau aktor…">
+            <span class="meta" id="log-count" style="font-family:var(--mono);font-size:11px;color:var(--faint)">0 entri</span>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>#</th><th>Waktu</th><th>Jenis</th><th>Keterangan</th><th>Berkas</th><th>Aktor/PID</th></tr></thead>
+              <tbody id="events"><tr><td colspan="6" class="empty">Menunggu kejadian…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Inspeksi File -->
+<div class="modal-back" id="file-modal" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="card-head">
+      <h2 id="m-title">Detail File</h2>
+      <button class="btn btn-sm" onclick="closeModal()">Tutup</button>
+    </div>
+    <div class="modal-body" id="m-body"></div>
+    <div class="modal-foot" id="m-foot"></div>
+  </div>
+</div>
+
+<!-- Toasts -->
+<div class="toasts" id="toasts"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+const TAB_TITLES = {
+  overview: 'Ringkasan Pertahanan',
+  vault: 'Brankas File Universal',
+  zones: 'Arsitektur 4-Zona Isolasi',
+  audit: 'Audit Kripto & SQLite',
+  logs: 'Log Audit Real-Time'
+};
+const SUBS = {
+  AMAN: 'Seluruh 4 zona terisolasi aktif. Database SQLite WAL, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.',
+  SERANGAN: 'Peringatan! File jebakan canary tersentuh atau integritas berubah — agen sedang menghentikan pelaku dan memulihkan dari vault backup.',
+  TERPULIHKAN: 'Pelaku dihentikan dan seluruh berkas (termasuk file upload) dipulihkan 100% dari vault backup terpisah.'
+};
+
+let allFiles = [];
+let allEvents = [];
+let fileFilter = 'all';
+let fileView = 'table';
+let logFilter = 'all';
+
+function esc(s) {
+  return String(s ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtBytes(b) {
+  if (b == null) return '—';
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1048576).toFixed(2) + ' MB';
+}
+function toast(msg, type = 'ok') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  $('toasts').appendChild(el);
+  setTimeout(() => el.remove(), 3600);
+}
+function copyText(txt, label = 'Disalin') {
+  navigator.clipboard?.writeText(txt).then(() => toast(label + ' ke clipboard.')).catch(() => toast('Gagal menyalin.', 'err'));
+}
+
+function switchTab(tab) {
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
+  $('page-title').textContent = TAB_TITLES[tab] || 'RansomGuard';
+  $('sidebar').classList.remove('open');
+}
+document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+$('menu-toggle').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+
+async function apiFetch(url, opts = {}) {
+  opts.headers = Object.assign({'X-CSRF-Token': CSRF}, opts.headers || {});
+  const res = await fetch(url, opts);
+  if (res.status === 401) { location.href = '/login'; return null; }
+  return res;
+}
+
+function lampClass(s) {
+  if (s === 'SERANGAN TERDETEKSI') return 'SERANGAN';
+  if (s === 'TERPULIHKAN') return 'TERPULIHKAN';
+  return 'AMAN';
+}
+
+async function refresh() {
+  try {
+    const res = await apiFetch('/api/state');
+    if (!res) return;
+    const s = await res.json();
+    const cls = lampClass(s.status);
+    const hero = $('hero');
+    if (hero.dataset.cls !== cls) {
+      hero.dataset.cls = cls;
+      hero.className = 'card hero ' + cls;
+      document.body.className = 's-' + cls.toLowerCase();
+      $('status').textContent = s.status;
+      $('status-sub').textContent = SUBS[cls];
+      $('top-pill').className = 'status-pill ' + cls;
+      $('top-status').textContent = s.status;
+      $('nav-status').textContent = cls === 'AMAN' ? 'OK' : cls === 'SERANGAN' ? 'ALT' : 'REC';
+    }
+
+    const manual = s.mode === 'manual';
+    $('mode-auto').classList.toggle('on', !manual);
+    $('mode-manual').classList.toggle('on', manual);
+    $('mode-manual').classList.toggle('manual-on', manual);
+    $('btn-respond').disabled = !(manual && cls === 'SERANGAN' && !s.command);
+    $('btn-attack').disabled = !!s.command;
+
+    const integ = s.integrity_percent;
+    $('integrity').textContent = integ == null ? '—' : integ.toFixed(1) + '%';
+    $('integrity').className = 'kpi-val ' + (integ == null ? '' : integ === 100 ? 'c-ok' : 'c-danger');
+    $('integrity-fill').style.setProperty('--w', (integ ?? 0) + '%');
+
+    const binteg = s.backup_integrity_percent;
+    $('backup-integrity').textContent = binteg == null ? '—' : binteg.toFixed(1) + '%';
+    $('backup-integrity').className = 'kpi-val ' + (binteg == null ? '' : binteg === 100 ? 'c-ok' : 'c-danger');
+    $('backup-fill').style.setProperty('--w', (binteg ?? 0) + '%');
+
+    const hmacOk = s.manifest_valid && s.audit_chain_valid !== false;
+    $('hmac-status').textContent = hmacOk ? 'VALID' : 'INVALID';
+    $('hmac-status').className = 'kpi-val ' + (hmacOk ? 'c-ok' : 'c-danger');
+    $('nav-hmac').textContent = hmacOk ? 'OK' : 'ERR';
+    $('audit-meta').textContent = s.audit_reason || 'SQLite tamper-evident';
+    $('side-fp').textContent = s.key_fingerprint || '—';
+    $('a-fp').textContent = s.key_fingerprint || '—';
+    $('a-chain').textContent = `${s.audit_chain_valid ? 'VALID' : 'INVALID'} (${s.audit_entries ?? 0} entri)`;
+
+    if (s.poller_last_seen) {
+      $('poller-status').textContent = 'ONLINE';
+      $('poller-status').className = 'kpi-val c-ok';
+      $('poller-meta').textContent = `${s.poller_host || 'linux'} · ${s.poller_last_seen.slice(11)}`;
+    } else {
+      $('poller-status').textContent = 'OFFLINE';
+      $('poller-status').className = 'kpi-val c-warn';
+      $('poller-meta').textContent = 'Jalankan agent/poller.py';
+    }
+
+    if (s.db) {
+      $('db-size').textContent = fmtBytes(s.db.size_bytes);
+      $('db-meta').textContent = `${s.db.journal_mode} · ${s.db.files} file · ${s.db.audit_logs} log`;
+      $('a-dbpath').textContent = s.db.path;
+      $('a-dbinfo').textContent = `${s.db.journal_mode} · ${fmtBytes(s.db.size_bytes)} · v${s.db.schema_version}`;
+      $('a-dbrows').textContent = `users=${s.db.users} | files=${s.db.files} | audits=${s.db.audit_logs} | nonces=${s.db.nonces}`;
+    }
+
+    $('upload-count').textContent = s.total_uploads ?? 0;
+    $('nav-uploads').textContent = s.total_uploads ?? 0;
+    $('canary-count').textContent = s.total_canaries ?? 0;
+    $('total-files').textContent = s.total_protected_files ?? 0;
+    $('pid-enc').textContent = s.killed_pid ? `${s.killed_pid} / ${s.files_encrypted_before_kill ?? 0}` : '—';
+    $('clock').textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
+
+    if (s.zones) {
+      $('z-app').textContent = s.zones.app_dir;
+      $('z-data').textContent = s.zones.data_dir;
+      $('z-bak').textContent = s.zones.backup_dir;
+      $('z-state').textContent = s.zones.state_dir;
+    }
+
+    allEvents = (s.events || []).slice().reverse();
+    $('nav-logs').textContent = allEvents.length;
+    renderEvents();
+  } catch (e) {}
+}
+
+function renderEvents() {
+  const q = ($('log-search').value || '').toLowerCase();
+  const filtered = allEvents.filter(e => {
+    if (logFilter !== 'all' && e.kind !== logFilter) return false;
+    if (q && !(`${e.message} ${e.file || ''} ${e.actor || ''}`).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  $('log-count').textContent = `${filtered.length} entri`;
+  $('events').innerHTML = filtered.length ? filtered.map(e => `
+    <tr>
+      <td class="mono" style="color:var(--faint)">${esc(e.seq)}</td>
+      <td class="mono" style="white-space:nowrap;color:var(--faint)">${esc(e.time)}</td>
+      <td><span class="badge b-${esc(e.kind)}">${esc(e.kind)}</span></td>
+      <td>${esc(e.message)}</td>
+      <td class="mono">${esc(e.file)}</td>
+      <td class="mono" style="color:var(--muted)">${e.pid ? 'PID ' + esc(e.pid) : esc(e.actor)}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="empty">Tidak ada entri yang cocok.</td></tr>';
+
+  $('recent-events').innerHTML = allEvents.slice(0, 6).length ? allEvents.slice(0, 6).map(e => `
+    <tr>
+      <td class="mono" style="white-space:nowrap;color:var(--faint)">${esc((e.time||'').slice(11))}</td>
+      <td><span class="badge b-${esc(e.kind)}">${esc(e.kind)}</span></td>
+      <td>${esc(e.message)}</td>
+    </tr>`).join('') : '<tr><td colspan="3" class="empty">Menunggu kejadian…</td></tr>';
+}
+
+async function loadFiles() {
+  try {
+    const res = await apiFetch('/api/files');
+    if (!res) return;
+    const data = await res.json();
+    allFiles = data.files || [];
+    renderFiles();
+  } catch (e) {}
+}
+
+function setFileView(v) {
+  fileView = v;
+  $('view-table').classList.toggle('on', v === 'table');
+  $('view-grid').classList.toggle('on', v === 'grid');
+  $('files-table-wrap').style.display = v === 'table' ? 'block' : 'none';
+  $('files-grid').style.display = v === 'grid' ? 'grid' : 'none';
+  renderFiles();
+}
+
+function renderFiles() {
+  const q = ($('file-search').value || '').toLowerCase();
+  const list = allFiles.filter(f => {
+    if (fileFilter === 'image' && !f.is_image) return false;
+    if (fileFilter === 'other' && f.is_image) return false;
+    if (fileFilter === 'issue' && f.data_ok && f.backup_ok) return false;
+    if (q && !(`${f.original_name} ${f.sha256}`).toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (fileView === 'table') {
+    $('files-tbody').innerHTML = list.length ? list.map(f => {
+      const ok = f.data_ok && f.backup_ok;
+      const prev = f.is_image
+        ? `<img class="thumb" src="/api/files/${esc(f.file_id)}/preview" alt="">`
+        : `<span class="badge b-info">${esc((f.original_name.split('.').pop()||'BIN').slice(0,5))}</span>`;
+      return `<tr>
+        <td>${prev}</td>
+        <td class="mono"><span style="cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.2)" onclick="openFileModal('${esc(f.file_id)}')">${esc(f.original_name)}</span><div style="font-size:10.5px;color:var(--faint)">${esc(f.uploaded_at)} · ${esc(f.uploaded_by)}</div></td>
+        <td class="mono">${fmtBytes(f.size)}</td>
+        <td><button class="hash-btn" onclick="copyText('${esc(f.sha256)}','SHA-256 disalin')">SHA ${esc((f.sha256||'').slice(0,10))}…</button></td>
+        <td><span class="badge ${ok ? 'b-ok' : 'b-deteksi'}">${ok ? 'SHA + HMAC OK' : 'ANOMALI'}</span></td>
+        <td style="white-space:nowrap">
+          <a class="btn btn-sm btn-info" href="/api/files/${esc(f.file_id)}/download">Unduh</a>
+          <button class="btn btn-sm" onclick="openFileModal('${esc(f.file_id)}')">Detail</button>
+          <button class="btn btn-sm btn-danger" onclick="delFile('${esc(f.file_id)}','${esc(f.original_name)}')">Hapus</button>
+        </td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="6" class="empty">Tidak ada file yang sesuai filter.</td></tr>';
+  } else {
+    $('files-grid').innerHTML = list.length ? list.map(f => {
+      const ok = f.data_ok && f.backup_ok;
+      const prev = f.is_image
+        ? `<img src="/api/files/${esc(f.file_id)}/preview" alt="">`
+        : `<span class="badge b-info" style="font-size:12px;padding:6px 12px">${esc((f.original_name.split('.').pop()||'FILE').slice(0,6))}</span>`;
+      return `<div class="fcard">
+        <div class="fcard-prev" onclick="openFileModal('${esc(f.file_id)}')">${prev}</div>
+        <div class="fcard-body">
+          <div class="fcard-name" title="${esc(f.original_name)}">${esc(f.original_name)}</div>
+          <div class="fcard-meta"><span>${fmtBytes(f.size)}</span><span class="${ok ? 'c-ok' : 'c-danger'}">${ok ? 'HMAC OK' : 'ANOMALI'}</span></div>
+          <div class="fcard-actions">
+            <a class="btn btn-sm btn-info" style="flex:1;justify-content:center" href="/api/files/${esc(f.file_id)}/download">Unduh</a>
+            <button class="btn btn-sm btn-danger" onclick="delFile('${esc(f.file_id)}','${esc(f.original_name)}')">Hapus</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('') : '<div class="empty" style="grid-column:1/-1">Tidak ada file.</div>';
+  }
+}
+
+function openFileModal(fid) {
+  const f = allFiles.find(x => x.file_id === fid);
+  if (!f) return;
+  $('m-title').textContent = f.original_name;
+  $('m-body').innerHTML = `
+    ${f.is_image ? `<img src="/api/files/${esc(f.file_id)}/preview" style="width:100%;max-height:220px;object-fit:contain;background:#05070a;border-radius:12px;border:1px solid var(--line)">` : ''}
+    <div class="kv-row"><small>Ukuran / Tipe MIME</small><code>${fmtBytes(f.size)} · ${esc(f.mime_type)}</code></div>
+    <div class="kv-row"><small>SHA-256 Digest <button class="hash-btn" style="float:right" onclick="copyText('${esc(f.sha256)}','SHA-256 disalin')">Salin</button></small><code>${esc(f.sha256)}</code></div>
+    <div class="kv-row"><small>HMAC-SHA256 Signature <button class="hash-btn" style="float:right" onclick="copyText('${esc(f.file_hmac)}','HMAC disalin')">Salin</button></small><code>${esc(f.file_hmac)}</code></div>
+    <div class="kv-row"><small>Status Zona</small><code>DATA_DIR: ${esc(f.data_status)} · BACKUP_DIR (RO): ${esc(f.backup_status)}</code></div>
+  `;
+  $('m-foot').innerHTML = `
+    <a class="btn btn-info" href="/api/files/${esc(f.file_id)}/download">Unduh Aman</a>
+    <button class="btn btn-danger" onclick="closeModal();delFile('${esc(f.file_id)}','${esc(f.original_name)}')">Hapus Permanen</button>
+  `;
+  $('file-modal').classList.add('open');
+}
+function closeModal() { $('file-modal').classList.remove('open'); }
+
+function uploadFiles(fileList) {
+  if (!fileList || !fileList.length) return;
+  const fd = new FormData();
+  for (const f of fileList) fd.append('files', f);
+
+  ['up-prog', 'up-prog-mini'].forEach(id => $(id).classList.add('on'));
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload', true);
+  xhr.setRequestHeader('X-CSRF-Token', CSRF);
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const pct = Math.round((e.loaded / e.total) * 100);
+    ['up-fill', 'up-fill-mini'].forEach(id => $(id).style.width = pct + '%');
+    ['up-pct', 'up-pct-mini'].forEach(id => $(id).textContent = pct + '%');
+    ['up-lbl', 'up-lbl-mini'].forEach(id => $(id).textContent = pct < 100 ? 'Mengunggah & menandatangani…' : 'Menyimpan ke vault backup RO…');
+  };
+  xhr.onload = () => {
+    setTimeout(() => ['up-prog', 'up-prog-mini'].forEach(id => $(id).classList.remove('on')), 700);
+    if (xhr.status === 401) { location.href = '/login'; return; }
+    let data = {};
+    try { data = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status >= 200 && xhr.status < 300) {
+      toast(`${data.count} file diunggah, dicatat di SQLite & dibackup read-only.`);
+      loadFiles(); refresh();
+    } else {
+      toast(data.error || 'Upload gagal.', 'err');
+    }
+  };
+  xhr.onerror = () => {
+    ['up-prog', 'up-prog-mini'].forEach(id => $(id).classList.remove('on'));
+    toast('Koneksi upload gagal.', 'err');
+  };
+  xhr.send(fd);
+}
+
+async function delFile(id, name) {
+  const res = await apiFetch(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (res && res.ok) { toast(`"${name}" dihapus dari DATA_DIR & vault backup.`); loadFiles(); refresh(); }
+  else toast('Gagal menghapus file.', 'err');
+}
+async function setMode(mode) {
+  const res = await apiFetch('/api/mode', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ mode }) });
+  if (res && res.ok) toast(`Mode respons diubah ke ${mode.toUpperCase()}.`);
+  refresh();
+}
+async function sendCmd(cmd) {
+  const res = await apiFetch('/api/command', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ command: cmd }) });
+  if (res && res.ok) toast(`Perintah "${cmd}" dikirim ke agen.`);
+  refresh();
+}
+async function verifyCrypto() {
+  const res = await apiFetch('/api/security/verify', { method: 'POST' });
+  if (!res) return;
+  const r = await res.json();
+  const ok = r.manifest_valid && r.audit_chain_valid && r.data_percent === 100 && r.backup_percent === 100;
+  toast(
+    `Audit: DATA ${r.data_percent.toFixed(1)}% · BACKUP ${r.backup_percent.toFixed(1)}% · HMAC ${r.manifest_valid ? 'VALID' : 'INVALID'}`,
+    ok ? 'ok' : 'err'
+  );
+  $('audit-issues').innerHTML = (r.issues && r.issues.length)
+    ? r.issues.map(x => `<div class="kv-row" style="border-color:rgba(255,90,101,.4);margin-top:8px"><small class="c-danger">${esc(x.zone)} · ${esc(x.file)}</small><code>${esc(x.reason)}</code></div>`).join('')
+    : '<div class="kv-row" style="border-color:rgba(34,211,138,.3)"><small class="c-ok">Status Audit Penuh</small><code>Seluruh berkas, backup vault, manifest HMAC &amp; audit chain SQLite UTUH 100%.</code></div>';
+  loadFiles(); refresh();
+}
+function exportLogs() {
+  const blob = new Blob([JSON.stringify(allEvents, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `ransomguard-audit-${Date.now()}.json`;
+  a.click();
+  toast('Log audit diekspor ke JSON.');
+}
+
+// Event bindings
+const fi = $('file-input');
+fi.addEventListener('change', () => { uploadFiles(fi.files); fi.value = ''; });
+['dropzone', 'dz-mini'].forEach(id => {
+  const dz = $(id);
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+  dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); uploadFiles(e.dataTransfer.files); });
+});
+document.querySelectorAll('[data-ff]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-ff]').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); fileFilter = b.dataset.ff; renderFiles();
+}));
+document.querySelectorAll('[data-lf]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-lf]').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); logFilter = b.dataset.lf; renderEvents();
+}));
+$('file-search').addEventListener('input', renderFiles);
+$('log-search').addEventListener('input', renderEvents);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+refresh();
+loadFiles();
+setInterval(refresh, 1500);
+setInterval(loadFiles, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+LOG PENGUJIAN RANSOMGUARD — 9 Desember 2026 (lingkungan lokal VM)
+
+=== SKENARIO AFTER (agen aktif) — uji akhir ===
+04:26:25 Agen RansomGuard mulai memantau target/ (3 canary aktif), status AMAN
+04:26:35 DETEKSI: file canary berubah -> !_canary_01_penting.txt (latensi deteksi 0.00 dtk)
+04:26:35 Status -> SERANGAN TERDETEKSI; notifikasi terkirim ke log
+04:26:38 Pelaku teridentifikasi PID 4202 (skor atribusi 4) -> dihentikan (percobaan 1)
+04:26:39 Berkas terenkripsi sebelum pelaku berhenti: 1 dari 12
+04:26:39 12 berkas dipulihkan dari .backup/
+04:26:39 Verifikasi integritas SHA-256: 12/12 berkas utuh (100.0%)
+04:26:39 Status -> TERPULIHKAN
+Simulator berakhir dengan exit -15 (SIGTERM dari agen) setelah berkas ke-1.
+
+=== SKENARIO BEFORE (tanpa agen) ===
+Simulator menyelesaikan 12/12 berkas terenkripsi, catatan tebusan
+README_RANSOM.txt tertinggal, integritas akhir 0.0%.
+
+=== UJI UNIT HEURISTIK LAJU (tanpa canary) ===
+Perubahan ke-1..5: tidak terpicu. Perubahan ke-6 dalam jendela 2 dtk:
+alarm terpicu ("Laju perubahan 6 berkas/2 detik melewati ambang").
+
+=== CATATAN PERBAIKAN SELAMA PENGUJIAN ===
+1. Atribusi PID satu kali pindai meleset (pelaku membuka berkas hanya
+   sesaat) -> diganti atribusi berlapis terus-menerus (berkas terbuka +
+   proses baru + referensi path).
+2. psutil wait() pada proses zombie melempar TimeoutExpired -> kill_pid
+   kini menganggap zombie sudah berhenti; respons dibungkus jaring
+   pengaman agar status tidak macet.

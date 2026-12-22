@@ -1,0 +1,20 @@
+[Unit]
+Description=RansomGuard Web Dashboard (Login, Upload, HMAC-SHA256)
+After=network.target
+
+[Service]
+Type=simple
+User=ransomguard
+Group=ransomguard
+WorkingDirectory=/opt/ransomguard
+EnvironmentFile=/etc/ransomguard/ransomguard.env
+ExecStart=/opt/ransomguard/.venv/bin/python -u /opt/ransomguard/dashboard/app.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/srv/ransomguard/files /var/backups/ransomguard /var/lib/ransomguard/state /etc/ransomguard
+
+[Install]
+WantedBy=multi-user.target
