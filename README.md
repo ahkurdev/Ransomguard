@@ -226,3 +226,7 @@ All 12 end-to-end security tests pass locally on WSL Ubuntu (Python 3.14, SQLite
 - Live simulated attack stopped by PID attribution after 1 encrypted decoy file; **100%** of dummy, canary, and uploaded files recovered
 - 1-byte tamper test immediately caught in `DATA_DIR` while `BACKUP_DIR` remained 100% intact
 - Simulator hard path guard blocked access to `BACKUP_DIR`
+
+## License
+
+Dual-licensed under the Apache License 2.0 or the MIT License, at your option. See [LICENSE](LICENSE), [LICENSE-APACHE](LICENSE-APACHE), and [LICENSE-MIT](LICENSE-MIT).
