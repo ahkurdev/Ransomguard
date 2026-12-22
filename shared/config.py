@@ -1,11 +1,6 @@
-"""shared/config.py — Konfigurasi zona terpisah RansomGuard.
+"""shared/config.py — Konfigurasi Enterprise 4-Zona RansomGuard.
 
-Empat zona independen (tidak pernah tumpang tindih):
-1. APP_DIR    : kode program (agent/, dashboard/, shared/, simulator/)
-2. DATA_DIR   : folder yang dipantau (dokumen dummy, canary, uploads/)
-3. BACKUP_DIR : vault cadangan read-only + TERENKRIPSI (TERPISAH dari DATA_DIR)
-4. STATE_DIR  : database SQLite WAL (ransomguard.db), lock, legacy export
-5. SECRET_DIR : kunci HMAC-SHA256, kunci enkripsi backup, Flask secret (0600)
+Mendukung deployment lokal/WSL, systemd Linux, maupun Docker Compose produksi.
 """
 from __future__ import annotations
 
@@ -58,6 +53,7 @@ SECRET_DIR = _env_path("RANSOMGUARD_SECRET_DIR", _def_secret)
 STATE_FILE = STATE_DIR / "state.json"
 LOCK_FILE = STATE_DIR / "state.lock"
 DB_FILE = STATE_DIR / "ransomguard.db"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 MANIFEST_FILE = STATE_DIR / "manifest.json"
 HASH_FILE = STATE_DIR / "hashes.json"
 USERS_FILE = STATE_DIR / "users.json"
@@ -72,12 +68,26 @@ INITIAL_ADMIN_FILE = SECRET_DIR / "initial_admin.txt"
 RANSOM_NOTE = "README_RANSOM.txt"
 MAX_UPLOAD_MB = int(os.environ.get("RANSOMGUARD_MAX_UPLOAD_MB", "50"))
 MAX_CONTENT_LENGTH = MAX_UPLOAD_MB * 1024 * 1024
+MAX_TOTAL_STORAGE_MB = int(os.environ.get("RANSOMGUARD_MAX_TOTAL_MB", "2048"))
 SIGNATURE_TTL_SECONDS = int(os.environ.get("RANSOMGUARD_SIG_TTL", "120"))
 POLLER_SERVER_URL = os.environ.get("RANSOMGUARD_SERVER_URL", "http://127.0.0.1:5000").rstrip("/")
 POLLER_INTERVAL_SECONDS = float(os.environ.get("RANSOMGUARD_POLLER_INTERVAL", "2.0"))
 ENCRYPT_BACKUP = os.environ.get("RANSOMGUARD_ENCRYPT_BACKUP", "1").strip() != "0"
 
-# Ekstensi yang diberi tanda peringatan risiko di UI (tetap diizinkan diupload)
+# ClamAV opsional (aktifkan via env saat container clamav berjalan)
+CLAMAV_HOST = os.environ.get("RANSOMGUARD_CLAMAV_HOST", "").strip()
+CLAMAV_PORT = int(os.environ.get("RANSOMGUARD_CLAMAV_PORT", "3310"))
+CLAMAV_TIMEOUT = float(os.environ.get("RANSOMGUARD_CLAMAV_TIMEOUT", "15"))
+
+# Rate limit HTTP per IP (sliding window)
+RATE_LIMIT_LOGIN_PER_MIN = int(os.environ.get("RANSOMGUARD_RL_LOGIN", "20"))
+RATE_LIMIT_UPLOAD_PER_MIN = int(os.environ.get("RANSOMGUARD_RL_UPLOAD", "30"))
+RATE_LIMIT_API_PER_MIN = int(os.environ.get("RANSOMGUARD_RL_API", "300"))
+LOG_JSON = os.environ.get("RANSOMGUARD_LOG_JSON", "0").strip() == "1"
+
+# Token download sementara (detik)
+SIGNED_URL_TTL_SECONDS = int(os.environ.get("RANSOMGUARD_DOWNLOAD_TTL", "300"))
+
 RISKY_EXTENSIONS = frozenset(
     {
         ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf",
@@ -87,16 +97,19 @@ RISKY_EXTENSIONS = frozenset(
 )
 
 _DEFAULT_CANARY = (
-    "FUCK YOU\n"
+    "RANSOMGUARD SECURITY HONEYPOT — ACCESS DENIED\n"
     "====================================================\n"
-    "FILE JEBAKAN (CANARY HONEYPOT) — RANSOMGUARD ACTIVE.\n"
-    "Anda baru saja menyentuh berkas jebakan sistem.\n"
-    "Aktivitas Anda telah dicatat dengan tanda tangan\n"
-    "SHA-256 + HMAC-SHA256, PID sedang dihentikan, dan\n"
-    "berkas aman di vault backup terenkripsi terpisah.\n"
-    "FUCK YOU.\n"
+    "This is a monitored canary decoy file.\n"
+    "Unauthorized modification, encryption, or deletion\n"
+    "has been recorded with SHA-256 + HMAC-SHA256 evidence.\n"
+    "Active defense response and encrypted vault recovery\n"
+    "have been triggered.\n"
 )
 CANARY_CONTENT = os.environ.get("RANSOMGUARD_CANARY_TEXT", _DEFAULT_CANARY)
+
+
+def is_postgres() -> bool:
+    return DATABASE_URL.lower().startswith(("postgres://", "postgresql://"))
 
 
 def _assert_isolated(child: Path, forbidden: Path, label: str) -> None:
@@ -142,4 +155,5 @@ def describe_zones() -> dict[str, str]:
         "db_backup_dir": str(DB_BACKUP_DIR),
         "state_dir": str(STATE_DIR),
         "secret_dir": str(SECRET_DIR),
+        "db_engine": "PostgreSQL" if is_postgres() else "SQLite",
     }

@@ -27,13 +27,17 @@ from flask import (
 from io import BytesIO
 
 from agent import responder
-from shared import auth, config, db, security, state
+from shared import auth, config, db, enterprise, security, state
 
 config.ensure_zones()
 db.init_db()
 security.get_hmac_key()
 security.get_backup_key()
 auth.ensure_default_admin()
+enterprise.configure_logging()
+
+# Metrik sederhana untuk /metrics (Prometheus)
+_METRICS = {"http_requests": 0, "uploads_ok": 0, "uploads_blocked": 0, "login_fail": 0}
 
 app = Flask(__name__)
 app.config.update(
@@ -117,6 +121,27 @@ def hmac_agent_required(view):
     return wrapped
 
 
+@app.before_request
+def enforce_rate_limits():
+    _METRICS["http_requests"] += 1
+    if request.path in ("/healthz", "/readyz"):
+        return None
+    ip = request.headers.get("X-Real-IP") or request.remote_addr or "unknown"
+    if request.path == "/login" and request.method == "POST":
+        ok, retry = enterprise.check_rate_limit("login", ip, config.RATE_LIMIT_LOGIN_PER_MIN)
+        if not ok:
+            return jsonify({"error": f"Rate limit login tercapai. Coba lagi dalam {retry} dtk."}), 429
+    elif request.path == "/api/upload" and request.method == "POST":
+        ok, retry = enterprise.check_rate_limit("upload", ip, config.RATE_LIMIT_UPLOAD_PER_MIN)
+        if not ok:
+            return jsonify({"error": f"Rate limit upload tercapai. Coba lagi dalam {retry} dtk."}), 429
+    elif request.path.startswith("/api/"):
+        ok, retry = enterprise.check_rate_limit("api", ip, config.RATE_LIMIT_API_PER_MIN)
+        if not ok:
+            return jsonify({"error": f"Terlalu banyak permintaan. Coba lagi dalam {retry} dtk."}), 429
+    return None
+
+
 @app.after_request
 def add_security_headers(resp):
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -141,6 +166,71 @@ def add_security_headers(resp):
 @app.errorhandler(413)
 def too_large(exc):
     return jsonify({"error": f"Ukuran file melebihi batas maksimum ({config.MAX_UPLOAD_MB} MB)."}), 413
+
+
+@app.route("/healthz", methods=["GET"])
+def healthz():
+    return jsonify({"status": "ok", "service": "ransomguard"}), 200
+
+
+@app.route("/readyz", methods=["GET"])
+def readyz():
+    db_ok, db_msg = db.ping()
+    iso_ok = True
+    iso_msg = "OK"
+    try:
+        config.validate_isolation()
+    except RuntimeError as exc:
+        iso_ok = False
+        iso_msg = str(exc)
+    ok = db_ok and iso_ok
+    return jsonify(
+        {
+            "ready": ok,
+            "db": db_msg,
+            "db_engine": "PostgreSQL" if config.is_postgres() else "SQLite",
+            "isolation": iso_msg,
+            "clamav_enabled": bool(config.CLAMAV_HOST),
+            "encrypt_backup": config.ENCRYPT_BACKUP,
+        }
+    ), (200 if ok else 503)
+
+
+@app.route("/metrics", methods=["GET"])
+def metrics():
+    # Lindungi metrik di produksi: hanya loopback / agent HMAC / operator login
+    ip = request.remote_addr or ""
+    allowed = (ip in ("127.0.0.1", "::1")) or bool(session.get("user"))
+    if not allowed:
+        body = b""
+        ok, _ = security.verify_request_signature(request.method, request.path, body, request.headers)
+        if not ok:
+            return jsonify({"error": "Akses metrik dibatasi."}), 403
+    dstats = db.db_stats()
+    lines = [
+        "# HELP ransomguard_http_requests_total Total HTTP requests processed",
+        "# TYPE ransomguard_http_requests_total counter",
+        f"ransomguard_http_requests_total {_METRICS['http_requests']}",
+        "# HELP ransomguard_uploads_total Total accepted uploads",
+        "# TYPE ransomguard_uploads_total counter",
+        f"ransomguard_uploads_total {_METRICS['uploads_ok']}",
+        "# HELP ransomguard_uploads_blocked_total Total uploads blocked by ClamAV/quota",
+        "# TYPE ransomguard_uploads_blocked_total counter",
+        f"ransomguard_uploads_blocked_total {_METRICS['uploads_blocked']}",
+        "# HELP ransomguard_login_failures_total Total failed login attempts",
+        "# TYPE ransomguard_login_failures_total counter",
+        f"ransomguard_login_failures_total {_METRICS['login_fail']}",
+        "# HELP ransomguard_protected_files Current count of protected files",
+        "# TYPE ransomguard_protected_files gauge",
+        f"ransomguard_protected_files {dstats['files']}",
+        "# HELP ransomguard_nodes_registered Registered Linux poller nodes",
+        "# TYPE ransomguard_nodes_registered gauge",
+        f"ransomguard_nodes_registered {dstats['nodes']}",
+        "# HELP ransomguard_audit_entries Total tamper-evident audit rows",
+        "# TYPE ransomguard_audit_entries gauge",
+        f"ransomguard_audit_entries {dstats['audit_logs']}",
+    ]
+    return ("\n".join(lines) + "\n", 200, {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"})
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +265,7 @@ def login():
                 session["csrf_nonce"] = secrets.token_hex(16)
                 return redirect(url_for("index"))
             error = msg
+            _METRICS["login_fail"] += 1
             need_totp = bool(info and info.get("need_totp"))
 
     return render_template(
@@ -471,7 +562,21 @@ def api_upload():
         tmp_dest = config.STATE_DIR / f".upload_{file_id}.tmp"
         fobj.save(str(tmp_dest))
         try:
-            mime_type = (fobj.mimetype or "").strip() or mimetypes.guess_type(orig_name)[0] or "application/octet-stream"
+            incoming_size = tmp_dest.stat().st_size
+            quota_ok, used_b, limit_b = enterprise.check_storage_quota(incoming_size)
+            if not quota_ok:
+                _METRICS["uploads_blocked"] += 1
+                return jsonify({"error": f"Kuota penyimpanan penuh ({used_b // 1048576}/{limit_b // 1048576} MB)."}), 507
+
+            # Scan ClamAV (fail-closed bila RANSOMGUARD_CLAMAV_HOST diaktifkan)
+            clean, scan_msg = enterprise.scan_clamav(tmp_dest)
+            if not clean:
+                _METRICS["uploads_blocked"] += 1
+                state.add_event("deteksi", f"Upload DITOLAK ClamAV: {orig_name} — {scan_msg}", filename=orig_name, actor=session["user"])
+                return jsonify({"error": f"File ditolak oleh antivirus: {scan_msg}"}), 422
+
+            header_mime = (fobj.mimetype or "").strip() or mimetypes.guess_type(orig_name)[0] or "application/octet-stream"
+            mime_type = enterprise.sniff_mime(tmp_dest, fallback=header_mime)
             _, is_enc = responder.backup_single_file(rel_path, tmp_dest)
             record = security.build_file_record(
                 rel_path,
@@ -488,6 +593,7 @@ def api_upload():
             security.upsert_manifest_file(record)
             config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
             os.replace(tmp_dest, dest)
+            _METRICS["uploads_ok"] += 1
         finally:
             if tmp_dest.exists():
                 try:
@@ -523,12 +629,34 @@ def api_upload():
     return jsonify({"uploaded": uploaded, "count": len(uploaded)}), 201
 
 
-@app.route("/api/files/<file_id>/download", methods=["GET"])
+@app.route("/api/files/<file_id>/share", methods=["POST"])
 @login_required
+@csrf_required
+def api_file_share(file_id: str):
+    _, rec = _find_upload_by_id(file_id)
+    if not rec:
+        return jsonify({"error": "File tidak ditemukan."}), 404
+    token, exp = enterprise.create_signed_download_token(file_id)
+    return jsonify({"url": f"/api/files/{file_id}/download?token={token}", "expires_at": exp})
+
+
+@app.route("/api/files/<file_id>/download", methods=["GET"])
 def api_file_download(file_id: str):
+    tok = (request.args.get("token") or "").strip()
+    if tok:
+        tok_ok, tok_msg = enterprise.verify_signed_download_token(file_id, tok)
+        if not tok_ok:
+            return jsonify({"error": tok_msg}), 403
+        actor = "signed-link"
+    else:
+        if not session.get("user") or not auth.touch_session(session.get("sid")):
+            return jsonify({"error": "Autentikasi diperlukan."}), 401
+        actor = session["user"]
+
     rel, rec = _find_upload_by_id(file_id)
     if not rel or not rec:
         abort(404)
+    security.append_audit("info", f"Download berkas: {rec.get('original_name')}", filename=rec.get("original_name"), actor=actor)
     path = (config.DATA_DIR / rel).resolve()
     ok, reason = security.verify_file_record(rec, path, is_backup=False)
     if ok:

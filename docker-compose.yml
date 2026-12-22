@@ -1,0 +1,156 @@
+# =====================================================================
+# RansomGuard Enterprise Production Stack (Docker Compose)
+# =====================================================================
+# Jalankan:
+#   cp .env.docker.example .env   # isi password kuat & domain
+#   docker compose up -d --build
+# Aktifkan ClamAV malware scanning (butuh ~1.5 GB RAM):
+#   docker compose --profile clamav up -d --build
+# =====================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ransomguard}
+      POSTGRES_USER: ${POSTGRES_USER:-ransomguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ransomguard} -d ${POSTGRES_DB:-ransomguard}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+  init:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - rg_files:/srv/ransomguard/files
+      - rg_vault:/var/backups/ransomguard
+      - rg_state:/var/lib/ransomguard/state
+      - rg_secrets:/etc/ransomguard
+    networks:
+      - backend
+    command: ["python", "setup_target.py"]
+    restart: "no"
+
+  dashboard:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
+      RANSOMGUARD_COOKIE_SECURE: ${RANSOMGUARD_COOKIE_SECURE:-1}
+      RANSOMGUARD_CLAMAV_HOST: ${RANSOMGUARD_CLAMAV_HOST:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - rg_files:/srv/ransomguard/files
+      - rg_vault:/var/backups/ransomguard
+      - rg_state:/var/lib/ransomguard/state
+      - rg_secrets:/etc/ransomguard
+    networks:
+      - frontend
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  watcher:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - rg_files:/srv/ransomguard/files
+      - rg_vault:/var/backups/ransomguard
+      - rg_state:/var/lib/ransomguard/state
+      - rg_secrets:/etc/ransomguard:ro
+    networks:
+      - backend
+    command: ["python", "-u", "agent/watcher.py", "--mode", "polling", "--interval", "1.0"]
+    security_opt:
+      - no-new-privileges:true
+
+  poller:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-ransomguard}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ransomguard}}
+      RANSOMGUARD_SERVER_URL: http://dashboard:5000
+    depends_on:
+      dashboard:
+        condition: service_healthy
+    volumes:
+      - rg_files:/srv/ransomguard/files
+      - rg_vault:/var/backups/ransomguard:ro
+      - rg_state:/var/lib/ransomguard/state
+      - rg_secrets:/etc/ransomguard:ro
+    networks:
+      - backend
+    command: ["python", "-u", "agent/poller.py", "--server", "http://dashboard:5000", "--interval", "2.0", "--auto-restore"]
+    security_opt:
+      - no-new-privileges:true
+
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["clamav"]
+    restart: unless-stopped
+    volumes:
+      - clamav_db:/var/lib/clamav
+    networks:
+      - backend
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      dashboard:
+        condition: service_healthy
+    networks:
+      - frontend
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pg_data:
+  rg_files:
+  rg_vault:
+  rg_state:
+  rg_secrets:
+  clamav_db:
+  caddy_data:
+  caddy_config:
+
+networks:
+  frontend:
+  backend:
+    internal: true

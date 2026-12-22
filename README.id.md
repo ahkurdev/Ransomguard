@@ -114,6 +114,25 @@ Memeriksa isolasi zona, statistik SQLite WAL, tanda tangan `manifest_hmac`, inte
 
 ---
 
+## Deployment Produksi dengan Docker Compose (PostgreSQL + Caddy Auto-HTTPS)
+
+Jalankan RansomGuard secara online dengan **container non-root**, **volume 4-zona terpisah**, **PostgreSQL 16**, **Caddy TLS 1.3 otomatis**, serta opsi scan virus **ClamAV**:
+
+```bash
+cp .env.docker.example .env
+# Edit .env: isi DOMAIN, POSTGRES_PASSWORD, RANSOMGUARD_ADMIN_PASS
+docker compose up -d --build
+
+# Opsional: aktifkan ClamAV INSTREAM (~1.5 GB RAM)
+# Sekaligus aktifkan RANSOMGUARD_CLAMAV_HOST=clamav di .env
+docker compose --profile clamav up -d --build
+```
+
+Fitur produksi & database dual-mode:
+- **Database Dual-Mode**: Kosongkan `DATABASE_URL` untuk **SQLite WAL** (lokal/WSL), atau isi `DATABASE_URL=postgresql://...` untuk **PostgreSQL**.
+- **Observability**: `GET /healthz`, `GET /readyz`, dan `GET /metrics` (format Prometheus, dibatasi ke loopback/login/HMAC agent).
+- **Hardening Upload Online**: deteksi MIME asli berbasis *magic bytes*, kuota penyimpanan (`RANSOMGUARD_MAX_TOTAL_MB`), rate limiter per IP, link unduh sementara bertanda tangan (`POST /api/files/<id>/share`), dan log JSON terstruktur (`RANSOMGUARD_LOG_JSON=1`).
+
 ## Pemasangan di Server Linux (`systemd`)
 
 Gunakan installer otomatis untuk Ubuntu/Debian/RHEL agar seluruh layanan (`dashboard`, `watcher`, dan `poller`) berjalan sebagai service terisolasi dengan user sistem `ransomguard`:

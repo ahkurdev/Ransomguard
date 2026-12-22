@@ -146,3 +146,37 @@ def test_db_snapshot(isolated_env):
     snap = db.snapshot_db(keep_last=3)
     assert snap.exists()
     assert cfg.DB_BACKUP_DIR in snap.parents
+
+
+def test_enterprise_sniff_ratelimit_signed_url_and_adapter(isolated_env):
+    cfg, db, sec, *_ = isolated_env
+    import shared.enterprise as ent
+    importlib.reload(ent)
+
+    # Magic bytes sniffing (PNG dengan nama palsu .txt tetap terdeteksi image/png)
+    fake_txt = cfg.DATA_DIR / "fake.txt"
+    fake_txt.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    assert ent.sniff_mime(fake_txt, fallback="text/plain") == "image/png"
+
+    # Rate limit sliding window
+    for _ in range(3):
+        assert ent.check_rate_limit("testb", "1.2.3.4", 3)[0] is True
+    assert ent.check_rate_limit("testb", "1.2.3.4", 3)[0] is False
+
+    # Signed download token valid & tolak file_id salah / tamper
+    tok, exp = ent.create_signed_download_token("file123", ttl_seconds=60)
+    assert exp > 0
+    assert ent.verify_signed_download_token("file123", tok)[0] is True
+    assert ent.verify_signed_download_token("other999", tok)[0] is False
+    assert ent.verify_signed_download_token("file123", tok + "A")[0] is False
+
+    # Storage quota check
+    ok_q, _, _ = ent.check_storage_quota(1024)
+    assert ok_q is True
+
+    # PostgreSQL SQL dialect adapter
+    pg_wrap = db.DBConnection(None, "postgres")
+    assert "%s" in pg_wrap._adapt_sql("SELECT * FROM users WHERE username = ?")
+    adapted = pg_wrap._adapt_sql("INSERT OR IGNORE INTO folders(name) VALUES (?)")
+    assert "ON CONFLICT DO NOTHING" in adapted and "%s" in adapted
+

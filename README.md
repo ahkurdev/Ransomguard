@@ -115,6 +115,25 @@ Checks zone isolation, SQLite WAL stats, `manifest_hmac`, SHA-256 + HMAC-SHA256 
 
 ---
 
+## Docker Compose Production Deployment (PostgreSQL + Caddy Auto-HTTPS)
+
+Deploy RansomGuard online with **non-root containers**, **isolated 4-zone volumes**, **PostgreSQL 16**, **Caddy automatic TLS 1.3**, and optional **ClamAV** malware scanning:
+
+```bash
+cp .env.docker.example .env
+# Edit .env: set DOMAIN, POSTGRES_PASSWORD, RANSOMGUARD_ADMIN_PASS
+docker compose up -d --build
+
+# Optional: enable ClamAV INSTREAM malware scanning (~1.5 GB RAM)
+# Also uncomment RANSOMGUARD_CLAMAV_HOST=clamav in .env
+docker compose --profile clamav up -d --build
+```
+
+Built-in observability & dual-mode DB:
+- **Dual-Mode Database**: Leave `DATABASE_URL` empty for **SQLite WAL** (local/WSL), or set `DATABASE_URL=postgresql://...` for **PostgreSQL**.
+- **Health & Metrics**: `GET /healthz`, `GET /readyz`, and `GET /metrics` (Prometheus format, restricted to loopback/authenticated/HMAC agent).
+- **Online Upload Hardening**: Magic-bytes MIME sniffing, storage quota (`RANSOMGUARD_MAX_TOTAL_MB`), sliding-window IP rate limiting, signed expiring download tokens (`POST /api/files/<id>/share`), and JSON structured logging (`RANSOMGUARD_LOG_JSON=1`).
+
 ## Linux Server Deployment (`systemd`)
 
 Deploy cleanly on Ubuntu/Debian/RHEL servers with dedicated `ransomguard` system user and hardened `systemd` units (`dashboard`, `watcher`, and `poller`):
