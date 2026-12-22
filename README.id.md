@@ -10,14 +10,13 @@ RansomGuard adalah sistem pertahanan ransomware berbasis **Purple Team (Build �
 
 ## Fitur Utama
 
-- **Isolasi 4-Zona Terpisah** — Kode sistem (`APP_DIR`), file data/upload (`DATA_DIR`), vault backup read-only (`BACKUP_DIR`), serta database SQLite & kunci rahasia (`STATE_DIR` / `SECRET_DIR`) **tidak pernah** berada dalam satu folder yang sama.
-- **Database SQLite (WAL) Tamper-Evident** — Seluruh akun user, manifest file, rantai audit log, status runtime, dan nonce anti-replay tersimpan di `STATE_DIR/ransomguard.db` (izin `0600`).
-- **Keamanan Ketat SHA-256 + HMAC-SHA256** — Setiap berkas (dummy, canary, maupun upload) memiliki digest `SHA-256`, tanda tangan `file_hmac`, dan `record_hmac`; seluruh manifest ditandatangani `manifest_hmac`. Setiap baris audit saling bertaut (`prev_hash` → `entry_sha256` → `entry_hmac`).
-- **Halaman Login Aman** — Hashing password `scrypt` (fallback `pbkdf2:sha256:600000`), proteksi brute-force (5 kali gagal → blokir 5 menit), CSRF token HMAC-SHA256, session cookie `HttpOnly` + `SameSite=Lax`, dan security headers ketat (tanpa CDN eksternal).
-- **Sistem Upload Universal (Semua Jenis File)** — Mendukung gambar, dokumen, PDF, arsip ZIP/RAR, video, kode, hingga biner apa pun. Dilengkapi drag-and-drop, progress bar XHR, sanitasi nama file anti path-traversal, penyimpanan berbasis UUID, backup otomatis read-only (`0444`) ke `BACKUP_DIR`, preview gambar aman (tanpa SVG/HTML inline), dan download terverifikasi integritasnya.
-- **Watcher Real-Time + Linux Server Poller** — Mendukung `inotify` maupun `PollingObserver`, ditambah daemon `agent/poller.py` untuk server Linux yang mengirim heartbeat & laporan anomali bertanda tangan HMAC-SHA256 (dengan TTL timestamp + cache nonce anti-replay). Siap dipasang via `systemd`.
-- **File Jebakan Canary** — Empat file jebakan (`!_canary_*`) ditanam di `DATA_DIR`, `dokumen/`, dan `uploads/`. Sentuhan pertama langsung memicu deteksi, menghentikan PID pelaku, memulihkan seluruh berkas (termasuk file upload user) dari `BACKUP_DIR`, dan memverifikasi ulang SHA-256 + HMAC-SHA256.
-- **Antarmuka Modern SOC Command Console** — Dashboard gelap 100% lokal/offline dengan sidebar navigasi, indikator radar status, KPI grid, mode tampilan file Tabel/Grid, salin hash sekali klik, modal detail file, diagram arsitektur 4-zona SVG, filter & pencarian log, serta ekspor JSON.
+- **Isolasi 4-Zona Terpisah** — Kode sistem (`APP_DIR`), file data/upload (`DATA_DIR`), vault backup read-only & **terenkripsi Fernet (`BACKUP_DIR`)**, serta database SQLite & kunci rahasia (`STATE_DIR` / `SECRET_DIR`) tidak pernah berada dalam satu folder.
+- **Database SQLite (WAL) Schema v2 + Snapshot Otomatis** — Menyimpan user, lockout brute-force persisten, sesi aktif, registry multi-node poller, folder virtual, riwayat versi file, manifest HMAC, rantai audit, dan nonce anti-replay di `STATE_DIR/ransomguard.db` (`0600`).
+- **Keamanan Ketat SHA-256 + HMAC-SHA256 + Enkripsi Vault** — Tiga kunci terpisah (`hmac.key`, `backup.key`, `flask.key`); seluruh backup dienkripsi at-rest (`RGE1:` Fernet) dan terkunci `0444`.
+- **Login Aman, RBAC (`admin`/`viewer`) & 2FA TOTP** — Password hash `scrypt`, lockout persisten lintas restart, pencabutan sesi (*revoke*), dukungan 2FA TOTP opsional (RFC 6238), CSRF HMAC, dan header keamanan ketat tanpa CDN.
+- **Upload Universal + Folder Virtual + Versioning** — Menerima semua jenis file dengan drag-and-drop, progress bar XHR, penanda badge risiko ekstensi (`.exe`, `.sh`, `.php`, dll.), folder virtual, riwayat versi otomatis, preview gambar aman, dan download terverifikasi.
+- **Watcher Real-Time + Multi-Node Linux Poller (`--auto-restore`)** — Mendukung `inotify`/`PollingObserver`, registry multi-server di UI, komunikasi API bertanda tangan HMAC-SHA256 + anti-replay, dan auto-restore darurat.
+- **Notifikasi Multi-Kanal & Siap Produksi** — Telegram, Webhook Discord/Slack, SMTP email, `gunicorn`, contoh konfigurasi Nginx HTTPS, unit `systemd`, `pytest`, serta GitHub Actions CI.
 
 ---
 
@@ -201,6 +200,12 @@ ransomguard/
 ```
 
 ---
+
+## Pengujian Otomatis
+
+```bash
+pytest -v tests/
+```
 
 ## Hasil Pengujian
 

@@ -478,6 +478,10 @@
         <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>4-Zona Isolasi</span>
         <span class="nav-badge">4</span>
       </button>
+      <button class="nav-item" data-tab="nodes">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>Nodes / Poller</span>
+        <span class="nav-badge" id="nav-nodes">0</span>
+      </button>
       <button class="nav-item" data-tab="audit">
         <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>Audit &amp; Kripto</span>
         <span class="nav-badge" id="nav-hmac">HMAC</span>
@@ -485,6 +489,10 @@
       <button class="nav-item" data-tab="logs">
         <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Log Audit</span>
         <span class="nav-badge" id="nav-logs">0</span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <span class="left"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.43 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.17.4-1.43 1z"/></svg>Pengaturan</span>
+        <span class="nav-badge">{{ role|upper }}</span>
       </button>
     </nav>
 
@@ -657,11 +665,16 @@
           </div>
 
           <div class="toolbar">
-            <input class="search" id="file-search" placeholder="Cari nama file atau hash SHA-256…">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input class="search" id="file-search" placeholder="Cari nama file atau hash SHA-256…">
+              <select class="search" id="upload-folder" style="min-width:140px" title="Folder tujuan upload"></select>
+              <button class="btn btn-sm" onclick="promptNewFolder()">+ Folder</button>
+            </div>
             <div class="filters">
               <button class="fpill on" data-ff="all">Semua</button>
               <button class="fpill" data-ff="image">Gambar</button>
               <button class="fpill" data-ff="other">Non-Gambar</button>
+              <button class="fpill" data-ff="risky">Berisiko</button>
               <button class="fpill" data-ff="issue">Anomali</button>
               <div class="seg" style="margin-left:6px">
                 <button id="view-table" class="on" onclick="setFileView('table')">Tabel</button>
@@ -740,6 +753,86 @@
         </div>
       </section>
 
+      <!-- ==================== TAB: NODES ==================== -->
+      <section class="tab-pane" id="tab-nodes">
+        <div class="card">
+          <div class="card-head">
+            <h2>Multi-Node Linux Poller Registry</h2>
+            <button class="btn btn-sm" onclick="loadNodes()">Segarkan</button>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>Node ID</th><th>Hostname / IP</th><th>Mode</th><th>DATA / BACKUP</th><th>Vault Enc</th><th>Terakhir Terlihat</th></tr></thead>
+              <tbody id="nodes-tbody"><tr><td colspan="6" class="empty">Belum ada poller yang melapor.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: SETTINGS ==================== -->
+      <section class="tab-pane" id="tab-settings">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h2>Keamanan Akun &amp; 2FA TOTP</h2><span class="meta">{{ username }} ({{ role }})</span></div>
+            <div style="padding:18px 22px;display:flex;flex-direction:column;gap:12px">
+              <input class="search" type="password" id="pw-cur" placeholder="Password saat ini">
+              <input class="search" type="password" id="pw-new" placeholder="Password baru (min 8 karakter)">
+              <button class="btn btn-ok" onclick="changeMyPassword()">Perbarui Password</button>
+              <div style="border-top:1px solid var(--line);padding-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <button class="btn btn-info btn-sm" onclick="startTotpSetup()">Setup 2FA TOTP</button>
+                <button class="btn btn-danger btn-sm" onclick="disableTotp()">Nonaktifkan 2FA</button>
+                <span class="badge {{ 'b-ok' if totp_enabled else 'b-info' }}" id="totp-badge">{{ '2FA AKTIF' if totp_enabled else '2FA NONAKTIF' }}</span>
+              </div>
+              <div id="totp-box" style="display:none" class="kv-row">
+                <small>Secret TOTP (masukkan ke Google Authenticator / Authy)</small>
+                <code id="totp-secret"></code>
+                <div style="display:flex;gap:8px;margin-top:8px">
+                  <input class="search" id="totp-code" maxlength="6" placeholder="Kode 6 digit" style="min-width:120px">
+                  <button class="btn btn-ok btn-sm" onclick="confirmTotp()">Aktifkan</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>Snapshot SQLite &amp; Vault</h2><button class="btn btn-ok btn-sm" onclick="snapshotDb()">Buat Snapshot DB</button></div>
+            <div style="padding:18px 22px;display:flex;flex-direction:column;gap:10px">
+              <div class="kv-row"><small>Backup Key Fingerprint</small><code>{{ backup_key_fp }}</code></div>
+              <div class="kv-row"><small>Enkripsi Vault At-Rest</small><code id="set-enc">Fernet AES-128-CBC + HMAC-SHA256</code></div>
+              <div class="kv-row"><small>Snapshot DB Tersimpan</small><code id="set-snaps">0</code></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Manajemen User &amp; RBAC (Admin)</h2></div>
+          <div class="toolbar">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="search" id="nu-user" placeholder="Username baru" style="min-width:150px">
+              <input class="search" id="nu-pass" type="password" placeholder="Password (min 8)" style="min-width:150px">
+              <select class="search" id="nu-role" style="min-width:110px"><option value="viewer">viewer</option><option value="admin">admin</option></select>
+              <button class="btn btn-ok btn-sm" onclick="createNewUser()">+ Tambah User</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>Username</th><th>Role</th><th>2FA</th><th>Dibuat</th><th>Aksi</th></tr></thead>
+              <tbody id="users-tbody"><tr><td colspan="5" class="empty">Khusus role admin.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Sesi Login Aktif</h2><button class="btn btn-sm" onclick="loadSessions()">Segarkan</button></div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>User</th><th>IP</th><th>Terakhir Aktif</th><th>Status</th><th>Aksi</th></tr></thead>
+              <tbody id="sessions-tbody"><tr><td colspan="5" class="empty">Khusus role admin.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== TAB: AUDIT ==================== -->
       <section class="tab-pane" id="tab-audit">
         <div class="card">
@@ -813,8 +906,10 @@ const TAB_TITLES = {
   overview: 'Ringkasan Pertahanan',
   vault: 'Brankas File Universal',
   zones: 'Arsitektur 4-Zona Isolasi',
+  nodes: 'Multi-Node Linux Poller',
   audit: 'Audit Kripto & SQLite',
-  logs: 'Log Audit Real-Time'
+  logs: 'Log Audit Real-Time',
+  settings: 'Pengaturan, RBAC & 2FA'
 };
 const SUBS = {
   AMAN: 'Seluruh 4 zona terisolasi aktif. Database SQLite WAL, manifest HMAC-SHA256, file jebakan canary, dan Linux Poller siap menahan serangan.',
@@ -853,6 +948,8 @@ function switchTab(tab) {
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
   $('page-title').textContent = TAB_TITLES[tab] || 'RansomGuard';
   $('sidebar').classList.remove('open');
+  if (tab === 'nodes') loadNodes();
+  if (tab === 'settings') { loadUsers(); loadSessions(); }
 }
 document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 $('menu-toggle').addEventListener('click', () => $('sidebar').classList.toggle('open'));
@@ -929,7 +1026,9 @@ async function refresh() {
       $('db-meta').textContent = `${s.db.journal_mode} · ${s.db.files} file · ${s.db.audit_logs} log`;
       $('a-dbpath').textContent = s.db.path;
       $('a-dbinfo').textContent = `${s.db.journal_mode} · ${fmtBytes(s.db.size_bytes)} · v${s.db.schema_version}`;
-      $('a-dbrows').textContent = `users=${s.db.users} | files=${s.db.files} | audits=${s.db.audit_logs} | nonces=${s.db.nonces}`;
+      $('a-dbrows').textContent = `users=${s.db.users} | files=${s.db.files} | audits=${s.db.audit_logs} | nonces=${s.db.nonces} | nodes=${s.db.nodes}`;
+      if ($('nav-nodes')) $('nav-nodes').textContent = s.db.nodes ?? 0;
+      if ($('set-snaps')) $('set-snaps').textContent = `${s.db.snapshots ?? 0} snapshot read-only`;
     }
 
     $('upload-count').textContent = s.total_uploads ?? 0;
@@ -1002,8 +1101,9 @@ function renderFiles() {
   const list = allFiles.filter(f => {
     if (fileFilter === 'image' && !f.is_image) return false;
     if (fileFilter === 'other' && f.is_image) return false;
+    if (fileFilter === 'risky' && !f.is_risky) return false;
     if (fileFilter === 'issue' && f.data_ok && f.backup_ok) return false;
-    if (q && !(`${f.original_name} ${f.sha256}`).toLowerCase().includes(q)) return false;
+    if (q && !(`${f.original_name} ${f.folder} ${f.sha256}`).toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -1013,12 +1113,14 @@ function renderFiles() {
       const prev = f.is_image
         ? `<img class="thumb" src="/api/files/${esc(f.file_id)}/preview" alt="">`
         : `<span class="badge b-info">${esc((f.original_name.split('.').pop()||'BIN').slice(0,5))}</span>`;
+      const riskBadge = f.is_risky ? ` <span class="badge b-respons">RISIKO</span>` : '';
+      const encBadge = f.encrypted_backup ? ` <span class="badge b-auth">ENC</span>` : '';
       return `<tr>
         <td>${prev}</td>
-        <td class="mono"><span style="cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.2)" onclick="openFileModal('${esc(f.file_id)}')">${esc(f.original_name)}</span><div style="font-size:10.5px;color:var(--faint)">${esc(f.uploaded_at)} · ${esc(f.uploaded_by)}</div></td>
+        <td class="mono"><span style="cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.2)" onclick="openFileModal('${esc(f.file_id)}')">${esc(f.original_name)}</span>${riskBadge}<div style="font-size:10.5px;color:var(--faint)">[${esc(f.folder || 'Umum')}] v${esc(f.version || 1)} · ${esc(f.uploaded_at)}</div></td>
         <td class="mono">${fmtBytes(f.size)}</td>
         <td><button class="hash-btn" onclick="copyText('${esc(f.sha256)}','SHA-256 disalin')">SHA ${esc((f.sha256||'').slice(0,10))}…</button></td>
-        <td><span class="badge ${ok ? 'b-ok' : 'b-deteksi'}">${ok ? 'SHA + HMAC OK' : 'ANOMALI'}</span></td>
+        <td><span class="badge ${ok ? 'b-ok' : 'b-deteksi'}">${ok ? 'SHA + HMAC OK' : 'ANOMALI'}</span>${encBadge}</td>
         <td style="white-space:nowrap">
           <a class="btn btn-sm btn-info" href="/api/files/${esc(f.file_id)}/download">Unduh</a>
           <button class="btn btn-sm" onclick="openFileModal('${esc(f.file_id)}')">Detail</button>
@@ -1069,6 +1171,8 @@ function closeModal() { $('file-modal').classList.remove('open'); }
 function uploadFiles(fileList) {
   if (!fileList || !fileList.length) return;
   const fd = new FormData();
+  const folder = ($('upload-folder') && $('upload-folder').value) || 'Umum';
+  fd.append('folder', folder);
   for (const f of fileList) fd.append('files', f);
 
   ['up-prog', 'up-prog-mini'].forEach(id => $(id).classList.add('on'));
@@ -1160,8 +1264,112 @@ $('file-search').addEventListener('input', renderFiles);
 $('log-search').addEventListener('input', renderEvents);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
+async function loadFolders() {
+  const res = await apiFetch('/api/folders');
+  if (!res || !res.ok) return;
+  const data = await res.json();
+  const sel = $('upload-folder');
+  if (!sel) return;
+  const prev = sel.value || 'Umum';
+  sel.innerHTML = (data.folders || []).map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('');
+  sel.value = prev;
+}
+async function promptNewFolder() {
+  const name = prompt('Nama folder virtual baru:');
+  if (!name) return;
+  const res = await apiFetch('/api/folders', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name }) });
+  if (res && res.ok) { toast(`Folder "${name}" dibuat.`); await loadFolders(); $('upload-folder').value = name; }
+  else toast('Gagal membuat folder.', 'err');
+}
+async function loadNodes() {
+  const res = await apiFetch('/api/nodes');
+  if (!res || !res.ok) return;
+  const { nodes } = await res.json();
+  $('nodes-tbody').innerHTML = (nodes && nodes.length) ? nodes.map(n => `
+    <tr>
+      <td class="mono">${esc(n.node_id)}</td>
+      <td class="mono">${esc(n.hostname)}<div style="font-size:10.5px;color:var(--faint)">${esc(n.ip)}</div></td>
+      <td><span class="badge b-info">${esc(n.mode)}</span></td>
+      <td class="mono">${n.data_percent == null ? '—' : n.data_percent.toFixed(1)+'%'} / ${n.backup_percent == null ? '—' : n.backup_percent.toFixed(1)+'%'}</td>
+      <td><span class="badge ${n.backup_encrypted ? 'b-ok' : 'b-respons'}">${n.backup_encrypted ? 'ENCRYPTED' : 'PLAIN'}</span></td>
+      <td class="mono" style="color:var(--faint)">${esc(n.last_seen)}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="empty">Belum ada poller yang melapor.</td></tr>';
+}
+async function loadUsers() {
+  const res = await apiFetch('/api/users');
+  if (!res || !res.ok) return;
+  const { users } = await res.json();
+  $('users-tbody').innerHTML = (users || []).map(u => `
+    <tr>
+      <td class="mono">${esc(u.username)}</td>
+      <td><span class="badge ${u.role === 'admin' ? 'b-ok' : 'b-info'}">${esc(u.role)}</span></td>
+      <td><span class="badge ${u.totp_enabled ? 'b-ok' : 'b-info'}">${u.totp_enabled ? 'ON' : 'OFF'}</span></td>
+      <td class="mono" style="color:var(--faint)">${esc(u.created_at)}</td>
+      <td><button class="btn btn-sm btn-danger" onclick="delUser('${esc(u.username)}')">Hapus</button></td>
+    </tr>`).join('');
+}
+async function createNewUser() {
+  const username = $('nu-user').value.trim(), password = $('nu-pass').value, role = $('nu-role').value;
+  const res = await apiFetch('/api/users', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ username, password, role }) });
+  const data = res ? await res.json() : {};
+  if (res && res.ok) { toast(`User "${username}" (${role}) dibuat.`); $('nu-user').value = ''; $('nu-pass').value = ''; loadUsers(); }
+  else toast(data.error || 'Gagal membuat user.', 'err');
+}
+async function delUser(u) {
+  const res = await apiFetch(`/api/users/${encodeURIComponent(u)}`, { method: 'DELETE' });
+  const data = res ? await res.json() : {};
+  if (res && res.ok) { toast(`User "${u}" dihapus.`); loadUsers(); }
+  else toast(data.error || 'Gagal menghapus user.', 'err');
+}
+async function changeMyPassword() {
+  const res = await apiFetch('/api/users/password', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ current_password: $('pw-cur').value, new_password: $('pw-new').value }) });
+  const data = res ? await res.json() : {};
+  if (res && res.ok) { toast('Password berhasil diperbarui.'); $('pw-cur').value = ''; $('pw-new').value = ''; }
+  else toast(data.error || 'Gagal mengubah password.', 'err');
+}
+async function loadSessions() {
+  const res = await apiFetch('/api/sessions');
+  if (!res || !res.ok) return;
+  const { sessions, current_sid } = await res.json();
+  $('sessions-tbody').innerHTML = (sessions || []).map(x => `
+    <tr>
+      <td class="mono">${esc(x.username)}${x.sid === current_sid ? ' <span class="badge b-ok">INI</span>' : ''}</td>
+      <td class="mono">${esc(x.ip)}</td>
+      <td class="mono" style="color:var(--faint)">${esc(x.last_seen)}</td>
+      <td><span class="badge ${x.revoked ? 'b-deteksi' : 'b-ok'}">${x.revoked ? 'REVOKED' : 'AKTIF'}</span></td>
+      <td>${x.revoked ? '—' : `<button class="btn btn-sm btn-danger" onclick="revokeSess('${esc(x.sid)}')">Cabut</button>`}</td>
+    </tr>`).join('');
+}
+async function revokeSess(sid) {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+  if (res && res.ok) { toast('Sesi dicabut.'); loadSessions(); }
+}
+async function startTotpSetup() {
+  const res = await apiFetch('/api/totp/setup', { method: 'POST' });
+  if (!res || !res.ok) return;
+  const data = await res.json();
+  $('totp-secret').textContent = data.secret;
+  $('totp-box').style.display = 'block';
+}
+async function confirmTotp() {
+  const res = await apiFetch('/api/totp/enable', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ code: $('totp-code').value }) });
+  if (res && res.ok) { toast('2FA TOTP aktif.'); $('totp-box').style.display = 'none'; $('totp-badge').textContent = '2FA AKTIF'; $('totp-badge').className = 'badge b-ok'; }
+  else toast('Kode 2FA tidak valid.', 'err');
+}
+async function disableTotp() {
+  const res = await apiFetch('/api/totp/disable', { method: 'POST' });
+  if (res && res.ok) { toast('2FA TOTP dinonaktifkan.'); $('totp-badge').textContent = '2FA NONAKTIF'; $('totp-badge').className = 'badge b-info'; }
+}
+async function snapshotDb() {
+  const res = await apiFetch('/api/db/snapshot', { method: 'POST' });
+  const data = res ? await res.json() : {};
+  if (res && res.ok) { toast(`Snapshot dibuat: ${data.snapshot}`); refresh(); }
+  else toast(data.error || 'Gagal snapshot DB.', 'err');
+}
+
 refresh();
 loadFiles();
+loadFolders();
 setInterval(refresh, 1500);
 setInterval(loadFiles, 5000);
 </script>

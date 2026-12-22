@@ -1,18 +1,4 @@
-"""dashboard/app.py — Web Dashboard RansomGuard (Login + Upload Universal + HMAC-SHA256).
-
-Fitur keamanan utama:
-- Seluruh halaman & API pengguna wajib login (`/login`, hashing scrypt, anti brute-force).
-- Cookie sesi HttpOnly + SameSite=Lax (+ Secure bila RANSOMGUARD_COOKIE_SECURE=1).
-- Proteksi CSRF berbasis HMAC-SHA256 pada semua aksi mutasi (POST/DELETE).
-- Endpoint komunikasi Poller Linux (`/api/agent/*`) diverifikasi dengan
-  HMAC-SHA256 request signature + timestamp TTL + nonce anti-replay.
-- Upload menerima SEMUA jenis file (gambar, dokumen, arsip, biner, dll.),
-  nama asli disanitasi (anti path traversal), disimpan dengan ID UUID di
-  zona `DATA_DIR/uploads/`, otomatis dicadangkan read-only ke `BACKUP_DIR/uploads/`
-  yang TERPISAH, dan ditandatangani SHA-256 + HMAC-SHA256 di `manifest.json`.
-- Download selalu dipaksa sebagai attachment (`nosniff`) dan diverifikasi
-  integritasnya terlebih dahulu.
-"""
+"""dashboard/app.py — Hardened Flask API (Login, RBAC, 2FA TOTP, Multi-Node, Vault Terenkripsi, SQLite)."""
 from __future__ import annotations
 
 import functools
@@ -38,11 +24,15 @@ from flask import (
     url_for,
 )
 
+from io import BytesIO
+
 from agent import responder
 from shared import auth, config, db, security, state
 
 config.ensure_zones()
+db.init_db()
 security.get_hmac_key()
+security.get_backup_key()
 auth.ensure_default_admin()
 
 app = Flask(__name__)
@@ -80,10 +70,21 @@ def _check_csrf() -> bool:
 def login_required(view):
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
-        if not session.get("user"):
+        if not session.get("user") or not auth.touch_session(session.get("sid")):
+            session.clear()
             if request.path.startswith("/api/"):
-                return jsonify({"error": "Autentikasi diperlukan."}), 401
+                return jsonify({"error": "Autentikasi diperlukan atau sesi telah dicabut."}), 401
             return redirect(url_for("login"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def admin_required(view):
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        if session.get("role") != "admin":
+            return jsonify({"error": "Akses ditolak: hanya role admin."}), 403
         return view(*args, **kwargs)
 
     return wrapped
@@ -143,34 +144,44 @@ def too_large(exc):
 
 
 # ---------------------------------------------------------------------------
-# Autentikasi (Login / Logout)
+# Autentikasi (Login, Logout, 2FA TOTP)
 # ---------------------------------------------------------------------------
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if session.get("user") and request.method == "GET":
+    if session.get("user") and auth.touch_session(session.get("sid")) and request.method == "GET":
         return redirect(url_for("index"))
 
     error = None
+    need_totp = False
+    prefill_user = ""
     if request.method == "POST":
         if not _check_csrf():
             error = "Token keamanan (CSRF) tidak valid. Muat ulang halaman."
         else:
             username = (request.form.get("username") or "").strip()
             password = request.form.get("password") or ""
+            totp_code = (request.form.get("totp_code") or "").strip()
+            prefill_user = username
             ip = request.remote_addr or "unknown"
-            ok, msg = auth.verify_credentials(username, password, ip)
-            if ok:
+            ok, msg, info = auth.verify_credentials(username, password, ip, totp_code=totp_code)
+            if ok and info:
+                sid = auth.create_session_record(info["username"], ip, request.headers.get("User-Agent", ""))
                 session.clear()
                 session.permanent = True
-                session["user"] = username
+                session["user"] = info["username"]
+                session["role"] = info["role"]
+                session["sid"] = sid
                 session["login_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 session["csrf_nonce"] = secrets.token_hex(16)
                 return redirect(url_for("index"))
             error = msg
+            need_totp = bool(info and info.get("need_totp"))
 
     return render_template(
         "login.html",
         error=error,
+        need_totp=need_totp,
+        prefill_user=prefill_user,
         csrf_token=_get_csrf(),
         key_fp=security.key_fingerprint(),
     )
@@ -181,25 +192,31 @@ def login():
 @csrf_required
 def logout():
     user = session.get("user", "unknown")
-    security.append_audit("auth", "Logout berhasil", actor=user)
+    sid = session.get("sid")
+    if sid:
+        auth.revoke_session(sid, actor=user)
     session.clear()
     return redirect(url_for("login"))
 
 
 # ---------------------------------------------------------------------------
-# Halaman Utama & Status
+# Halaman Utama & State
 # ---------------------------------------------------------------------------
 @app.route("/")
 @login_required
 def index():
+    me = auth.get_user(session["user"]) or {}
     return render_template(
         "index.html",
         initial=state.read_state(),
         username=session.get("user", "admin"),
+        role=session.get("role", "viewer"),
+        totp_enabled=bool(me.get("totp_enabled")),
         csrf_token=_get_csrf(),
         zones=config.describe_zones(),
         max_upload_mb=config.MAX_UPLOAD_MB,
         key_fp=security.key_fingerprint(),
+        backup_key_fp=security.backup_key_fingerprint(),
     )
 
 
@@ -212,11 +229,15 @@ def api_state():
     audit_ok, audit_count, audit_msg = security.verify_audit_chain()
     s["zones"] = config.describe_zones()
     s["key_fingerprint"] = security.key_fingerprint()
+    s["backup_key_fingerprint"] = security.backup_key_fingerprint()
+    s["encrypt_backup"] = config.ENCRYPT_BACKUP
     s["manifest_valid"] = manifest_valid
     s["audit_chain_valid"] = audit_ok
     s["audit_entries"] = audit_count
     s["audit_reason"] = audit_msg
     s["db"] = db.db_stats()
+    s["current_user"] = session.get("user")
+    s["current_role"] = session.get("role")
     s["total_protected_files"] = len(files)
     s["total_uploads"] = sum(1 for r in files.values() if r.get("kind") == "upload")
     s["total_canaries"] = sum(1 for r in files.values() if r.get("kind") == "canary")
@@ -225,6 +246,7 @@ def api_state():
 
 @app.route("/api/mode", methods=["POST"])
 @login_required
+@admin_required
 @csrf_required
 def api_mode():
     mode = (request.get_json(silent=True) or {}).get("mode")
@@ -239,6 +261,7 @@ def api_mode():
 
 @app.route("/api/command", methods=["POST"])
 @login_required
+@admin_required
 @csrf_required
 def api_command():
     cmd = (request.get_json(silent=True) or {}).get("command")
@@ -269,16 +292,79 @@ def api_security_verify():
     )
     state.add_event(
         "verifikasi",
-        f"Audit manual: DATA {res['data_percent']:.1f}%, BACKUP {res['backup_percent']:.1f}%, "
-        f"Manifest HMAC {'VALID' if res['manifest_valid'] else 'INVALID'}, "
-        f"Audit Chain {'VALID' if res['audit_chain_valid'] else 'INVALID'}",
+        f"Audit manual: DATA {res['data_percent']:.1f}%, BACKUP {res['backup_percent']:.1f}% "
+        f"(ENC {res['backup_encrypted_count']}/{res['total']}), Manifest HMAC {'VALID' if res['manifest_valid'] else 'INVALID'}",
         actor=session["user"],
     )
     return jsonify(res)
 
 
+@app.route("/api/db/snapshot", methods=["POST"])
+@login_required
+@admin_required
+@csrf_required
+def api_db_snapshot():
+    snap = db.snapshot_db()
+    state.add_event("info", f"Snapshot SQLite dibuat di vault backup: {snap.name}", actor=session["user"])
+    return jsonify({"snapshot": snap.name, "path": str(snap)})
+
+
 # ---------------------------------------------------------------------------
-# Sistem Upload Universal (segala jenis file) + Backup Vault Terpisah
+# Multi-Node Linux Poller Registry
+# ---------------------------------------------------------------------------
+@app.route("/api/nodes", methods=["GET"])
+@login_required
+def api_nodes():
+    with db.connect() as conn:
+        rows = conn.execute("SELECT * FROM nodes ORDER BY last_seen DESC").fetchall()
+    return jsonify({"nodes": [dict(r) for r in rows]})
+
+
+# ---------------------------------------------------------------------------
+# Folder Virtual Brankas File
+# ---------------------------------------------------------------------------
+@app.route("/api/folders", methods=["GET"])
+@login_required
+def api_folders_list():
+    with db.connect() as conn:
+        rows = conn.execute("SELECT name, created_at, created_by FROM folders ORDER BY name ASC").fetchall()
+    return jsonify({"folders": [dict(r) for r in rows]})
+
+
+@app.route("/api/folders", methods=["POST"])
+@login_required
+@admin_required
+@csrf_required
+def api_folders_create():
+    name = (request.get_json(silent=True) or {}).get("name", "").strip()
+    name = security.sanitize_original_filename(name)[:40]
+    if not name:
+        return jsonify({"error": "Nama folder tidak valid."}), 400
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO folders(name, created_at, created_by) VALUES (?, ?, ?)",
+            (name, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), session["user"]),
+        )
+    state.add_event("info", f"Folder virtual '{name}' dibuat", actor=session["user"])
+    return jsonify({"name": name}), 201
+
+
+@app.route("/api/folders/<name>", methods=["DELETE"])
+@login_required
+@admin_required
+@csrf_required
+def api_folders_delete(name: str):
+    if name in ("Umum", "Dokumen", "Gambar", "Arsip"):
+        return jsonify({"error": "Folder bawaan tidak dapat dihapus."}), 400
+    with db.connect() as conn:
+        conn.execute("UPDATE files SET folder = 'Umum' WHERE folder = ?", (name,))
+        conn.execute("DELETE FROM folders WHERE name = ?", (name,))
+    state.add_event("info", f"Folder '{name}' dihapus (file dipindah ke 'Umum')", actor=session["user"])
+    return jsonify({"deleted": name})
+
+
+# ---------------------------------------------------------------------------
+# Sistem Upload Universal + Folder Virtual + Versioning + Encrypted Vault
 # ---------------------------------------------------------------------------
 def _find_upload_by_id(file_id: str) -> tuple[str, dict] | tuple[None, None]:
     manifest, valid, _ = security.load_manifest()
@@ -298,13 +384,17 @@ def api_files_list():
     for rel, rec in sorted((manifest.get("files") or {}).items()):
         if rec.get("kind") != "upload":
             continue
-        data_ok, data_msg = security.verify_file_record(rec, config.DATA_DIR / rel)
-        bak_ok, bak_msg = security.verify_file_record(rec, config.BACKUP_DIR / rel)
+        data_ok, data_msg = security.verify_file_record(rec, config.DATA_DIR / rel, is_backup=False)
+        bak_ok, bak_msg = security.verify_file_record(rec, config.BACKUP_DIR / rel, is_backup=True)
         mime = rec.get("mime_type") or "application/octet-stream"
         uploads.append(
             {
                 "file_id": rec.get("file_id"),
                 "original_name": rec.get("original_name"),
+                "folder": rec.get("folder", "Umum"),
+                "version": rec.get("version", 1),
+                "is_risky": bool(rec.get("is_risky", False)),
+                "encrypted_backup": bool(rec.get("encrypted_backup", False)),
                 "rel_path": rel,
                 "size": rec.get("size"),
                 "mime_type": mime,
@@ -323,8 +413,24 @@ def api_files_list():
     return jsonify({"manifest_valid": valid, "manifest_reason": reason, "files": uploads})
 
 
+@app.route("/api/files/<file_id>/versions", methods=["GET"])
+@login_required
+def api_file_versions(file_id: str):
+    _, rec = _find_upload_by_id(file_id)
+    if not rec:
+        return jsonify({"error": "File tidak ditemukan."}), 404
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT version, size, sha256, file_hmac, uploaded_by, uploaded_at "
+            "FROM file_versions WHERE original_name = ? AND folder = ? ORDER BY version DESC",
+            (rec["original_name"], rec.get("folder", "Umum")),
+        ).fetchall()
+    return jsonify({"versions": [dict(r) for r in rows]})
+
+
 @app.route("/api/upload", methods=["POST"])
 @login_required
+@admin_required
 @csrf_required
 def api_upload():
     incoming = request.files.getlist("files")
@@ -332,6 +438,14 @@ def api_upload():
         incoming = [request.files["file"]]
     if not incoming:
         return jsonify({"error": "Tidak ada file yang dipilih."}), 400
+
+    folder = (request.form.get("folder") or "Umum").strip()
+    folder = security.sanitize_original_filename(folder)[:40] or "Umum"
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO folders(name, created_at, created_by) VALUES (?, ?, ?)",
+            (folder, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), session["user"]),
+        )
 
     config.ensure_zones()
     uploaded = []
@@ -344,31 +458,34 @@ def api_upload():
         storage_name = f"{file_id}{ext}"
         rel_path = f"uploads/{storage_name}"
         dest = (config.DATA_DIR / rel_path).resolve()
-
-        # Pastikan path benar-benar di dalam UPLOAD_DIR
         if config.UPLOAD_DIR.resolve() not in dest.parents:
             return jsonify({"error": "Path upload tidak sah."}), 400
 
-        # Tulis file sementara lalu hitung SHA-256 + HMAC-SHA256 & tanda tangani manifest
-        # SEBELUM memindahkannya (atomic rename) agar watcher tidak salah memicu alarm.
+        with db.connect() as conn:
+            row_ver = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) AS v FROM file_versions WHERE original_name = ? AND folder = ?",
+                (orig_name, folder),
+            ).fetchone()
+            next_ver = int(row_ver["v"]) + 1 if row_ver else 1
+
         tmp_dest = config.STATE_DIR / f".upload_{file_id}.tmp"
         fobj.save(str(tmp_dest))
         try:
             mime_type = (fobj.mimetype or "").strip() or mimetypes.guess_type(orig_name)[0] or "application/octet-stream"
+            _, is_enc = responder.backup_single_file(rel_path, tmp_dest)
             record = security.build_file_record(
                 rel_path,
                 tmp_dest,
                 kind="upload",
                 original_name=orig_name,
+                folder=folder,
+                version=next_ver,
+                encrypted_backup=is_enc,
                 file_id=file_id,
                 mime_type=mime_type,
                 uploaded_by=session["user"],
             )
-            # 1) Simpan salinan immutable di vault BACKUP_DIR terpisah terlebih dahulu
-            responder.backup_single_file(rel_path, tmp_dest)
-            # 2) Tulis & tanda tangani manifest.json (SHA-256 + HMAC-SHA256) sebelum masuk DATA_DIR
             security.upsert_manifest_file(record)
-            # 3) Pindahkan ke DATA_DIR/uploads/
             config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
             os.replace(tmp_dest, dest)
         finally:
@@ -378,10 +495,11 @@ def api_upload():
                 except OSError:
                     pass
 
+        risky_tag = " [EKSTENSI BERISIKO]" if record["is_risky"] else ""
         state.add_event(
             "info",
-            f"Upload terproteksi: {orig_name} ({record['size']} byte) | "
-            f"SHA-256 {record['sha256'][:12]}… | backup vault terpisah OK",
+            f"Upload v{next_ver} [{folder}]: {orig_name}{risky_tag} ({record['size']} B) | "
+            f"vault {'terenkripsi' if is_enc else 'RO'} OK",
             filename=orig_name,
             actor=session["user"],
         )
@@ -389,6 +507,10 @@ def api_upload():
             {
                 "file_id": file_id,
                 "original_name": orig_name,
+                "folder": folder,
+                "version": next_ver,
+                "is_risky": record["is_risky"],
+                "encrypted_backup": is_enc,
                 "size": record["size"],
                 "mime_type": mime_type,
                 "sha256": record["sha256"],
@@ -408,16 +530,21 @@ def api_file_download(file_id: str):
     if not rel or not rec:
         abort(404)
     path = (config.DATA_DIR / rel).resolve()
-    ok, reason = security.verify_file_record(rec, path)
-    if not ok:
-        # Fallback aman: cek apakah salinan vault backup utuh
-        bak = (config.BACKUP_DIR / rel).resolve()
-        bak_ok, bak_reason = security.verify_file_record(rec, bak)
-        if not bak_ok:
-            return jsonify({"error": f"Integritas gagal (DATA: {reason}, BACKUP: {bak_reason})."}), 409
-        path = bak
+    ok, reason = security.verify_file_record(rec, path, is_backup=False)
+    if ok:
+        return send_file(
+            path,
+            as_attachment=True,
+            download_name=rec.get("original_name") or path.name,
+            mimetype="application/octet-stream",
+        )
+    bak = (config.BACKUP_DIR / rel).resolve()
+    bak_ok, bak_reason = security.verify_file_record(rec, bak, is_backup=True)
+    if not bak_ok:
+        return jsonify({"error": f"Integritas gagal (DATA: {reason}, BACKUP: {bak_reason})."}), 409
+    plaintext, _ = security.read_backup_bytes(bak)
     return send_file(
-        path,
+        BytesIO(plaintext),
         as_attachment=True,
         download_name=rec.get("original_name") or path.name,
         mimetype="application/octet-stream",
@@ -434,18 +561,20 @@ def api_file_preview(file_id: str):
     if mime not in SAFE_PREVIEW_MIMES:
         abort(415)
     path = (config.DATA_DIR / rel).resolve()
-    ok, _ = security.verify_file_record(rec, path)
-    if not ok:
-        bak = (config.BACKUP_DIR / rel).resolve()
-        bak_ok, _ = security.verify_file_record(rec, bak)
-        if not bak_ok:
-            abort(409)
-        path = bak
-    return send_file(path, as_attachment=False, mimetype=mime)
+    ok, _ = security.verify_file_record(rec, path, is_backup=False)
+    if ok:
+        return send_file(path, as_attachment=False, mimetype=mime)
+    bak = (config.BACKUP_DIR / rel).resolve()
+    bak_ok, _ = security.verify_file_record(rec, bak, is_backup=True)
+    if not bak_ok:
+        abort(409)
+    plaintext, _ = security.read_backup_bytes(bak)
+    return send_file(BytesIO(plaintext), as_attachment=False, mimetype=mime)
 
 
 @app.route("/api/files/<file_id>", methods=["DELETE"])
 @login_required
+@admin_required
 @csrf_required
 def api_file_delete(file_id: str):
     rel, rec = _find_upload_by_id(file_id)
@@ -454,7 +583,7 @@ def api_file_delete(file_id: str):
     responder.delete_from_vault_and_data(rel)
     state.add_event(
         "info",
-        f"File dihapus dari DATA_DIR & vault BACKUP_DIR: {rec.get('original_name')}",
+        f"File dihapus dari DATA_DIR & vault terenkripsi: {rec.get('original_name')}",
         filename=rec.get("original_name"),
         actor=session["user"],
     )
@@ -462,29 +591,156 @@ def api_file_delete(file_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Endpoint Server-to-Server untuk Linux Poller (HMAC-SHA256 + Anti-Replay)
+# Manajemen User / RBAC / Sesi / 2FA TOTP
+# ---------------------------------------------------------------------------
+@app.route("/api/users", methods=["GET"])
+@login_required
+@admin_required
+def api_users_list():
+    return jsonify({"users": auth.list_users()})
+
+
+@app.route("/api/users", methods=["POST"])
+@login_required
+@admin_required
+@csrf_required
+def api_users_create():
+    data = request.get_json(silent=True) or {}
+    try:
+        auth.create_user(data.get("username", ""), data.get("password", ""), data.get("role", "viewer"), actor=session["user"])
+        return jsonify({"ok": True}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/users/<username>", methods=["DELETE"])
+@login_required
+@admin_required
+@csrf_required
+def api_users_delete(username: str):
+    try:
+        auth.delete_user(username, actor=session["user"])
+        return jsonify({"deleted": username})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/users/password", methods=["POST"])
+@login_required
+@csrf_required
+def api_users_password():
+    data = request.get_json(silent=True) or {}
+    cur_pw = data.get("current_password", "")
+    new_pw = data.get("new_password", "")
+    ok, msg, _ = auth.verify_credentials(session["user"], cur_pw, request.remote_addr or "local", totp_code="")
+    # Abaikan kebutuhan totp saat ganti password bila sudah login sesi valid
+    if not ok and msg != "Kode 2FA TOTP 6 digit diperlukan.":
+        return jsonify({"error": "Password saat ini salah."}), 400
+    try:
+        auth.set_password(session["user"], new_pw, actor=session["user"])
+        return jsonify({"ok": True})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/sessions", methods=["GET"])
+@login_required
+@admin_required
+def api_sessions_list():
+    return jsonify({"sessions": auth.list_sessions(), "current_sid": session.get("sid")})
+
+
+@app.route("/api/sessions/<sid>", methods=["DELETE"])
+@login_required
+@admin_required
+@csrf_required
+def api_sessions_revoke(sid: str):
+    auth.revoke_session(sid, actor=session["user"])
+    return jsonify({"revoked": sid})
+
+
+@app.route("/api/totp/setup", methods=["POST"])
+@login_required
+@csrf_required
+def api_totp_setup():
+    secret, uri = auth.setup_totp(session["user"])
+    return jsonify({"secret": secret, "otpauth_uri": uri})
+
+
+@app.route("/api/totp/enable", methods=["POST"])
+@login_required
+@csrf_required
+def api_totp_enable():
+    code = (request.get_json(silent=True) or {}).get("code", "")
+    if auth.enable_totp(session["user"], code):
+        return jsonify({"enabled": True})
+    return jsonify({"error": "Kode TOTP 6 digit tidak valid."}), 400
+
+
+@app.route("/api/totp/disable", methods=["POST"])
+@login_required
+@csrf_required
+def api_totp_disable():
+    auth.disable_totp(session["user"])
+    return jsonify({"enabled": False})
+
+
+# ---------------------------------------------------------------------------
+# Endpoint Server-to-Server Multi-Node Linux Poller (HMAC-SHA256 + Anti-Replay)
 # ---------------------------------------------------------------------------
 @app.route("/api/agent/heartbeat", methods=["POST"])
 @hmac_agent_required
 def api_agent_heartbeat():
     data = request.get_json(silent=True) or {}
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    host = str(data.get("host", "unknown"))[:64]
+    node_id = str(data.get("node_id") or host)[:64]
+    mode = str(data.get("mode", "polling"))[:48]
+    m_valid = bool(data.get("manifest_valid", True))
+    a_valid = bool(data.get("audit_chain_valid", True))
+    data_pct = float(data["data_percent"]) if data.get("data_percent") is not None else None
+    bak_pct = float(data["backup_percent"]) if data.get("backup_percent") is not None else None
+    bak_enc = bool(data.get("backup_encrypted", True))
+    issue_count = int(data.get("issue_count", 0))
+    fp = str(data.get("key_fingerprint", ""))[:32]
+
+    with db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO nodes(
+                node_id, hostname, ip, mode, last_seen, manifest_valid,
+                audit_chain_valid, data_percent, backup_percent,
+                backup_encrypted, issue_count, key_fingerprint
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(node_id) DO UPDATE SET
+                hostname=excluded.hostname,
+                ip=excluded.ip,
+                mode=excluded.mode,
+                last_seen=excluded.last_seen,
+                manifest_valid=excluded.manifest_valid,
+                audit_chain_valid=excluded.audit_chain_valid,
+                data_percent=excluded.data_percent,
+                backup_percent=excluded.backup_percent,
+                backup_encrypted=excluded.backup_encrypted,
+                issue_count=excluded.issue_count,
+                key_fingerprint=excluded.key_fingerprint
+            """,
+            (node_id, host, request.remote_addr or "", mode, now, int(m_valid), int(a_valid), data_pct, bak_pct, int(bak_enc), issue_count, fp),
+        )
+
     cur = state.read_state()
-    cur["poller_last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cur["poller_mode"] = str(data.get("mode", "polling"))[:32]
-    cur["poller_host"] = str(data.get("host", "unknown"))[:64]
-    cur["manifest_valid"] = bool(data.get("manifest_valid", True))
-    cur["audit_chain_valid"] = bool(data.get("audit_chain_valid", True))
-    if data.get("data_percent") is not None:
-        cur["integrity_percent"] = float(data["data_percent"])
-    if data.get("backup_percent") is not None:
-        cur["backup_integrity_percent"] = float(data["backup_percent"])
-    cur["hmac_ok"] = bool(
-        cur["manifest_valid"]
-        and cur["audit_chain_valid"]
-        and (data.get("issue_count", 0) == 0)
-    )
+    cur["poller_last_seen"] = now
+    cur["poller_mode"] = mode
+    cur["poller_host"] = host
+    cur["manifest_valid"] = m_valid
+    cur["audit_chain_valid"] = a_valid
+    if data_pct is not None:
+        cur["integrity_percent"] = data_pct
+    if bak_pct is not None:
+        cur["backup_integrity_percent"] = bak_pct
+    cur["hmac_ok"] = bool(m_valid and a_valid and issue_count == 0)
     state.write_state(cur)
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "node_id": node_id})
 
 
 @app.route("/api/agent/event", methods=["POST"])

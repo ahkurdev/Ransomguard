@@ -10,14 +10,14 @@ RansomGuard is a **Purple Team (Build – Simulate – Defend)** endpoint ransom
 
 ## Key Features
 
-- **4-Zone Physical Isolation** — Application code (`APP_DIR`), monitored data/uploads (`DATA_DIR`), read-only backup vault (`BACKUP_DIR`), and SQLite database / secret keys (`STATE_DIR` / `SECRET_DIR`) never live in the same folder.
-- **SQLite (WAL) Tamper-Evident Database** — Stores users, protected file manifests, audit log hash-chains, runtime state, and anti-replay nonces in `STATE_DIR/ransomguard.db` (`0600`).
-- **SHA-256 + HMAC-SHA256 Cryptographic Integrity** — Every file (dummy, canary, and user upload) carries a SHA-256 digest, HMAC-SHA256 file signature, and signed `record_hmac`; the entire manifest carries `manifest_hmac`. Audit entries form a chained ledger (`prev_hash` → `entry_sha256` → `entry_hmac`).
-- **Hardened Login Console** — `scrypt` password hashing (fallback `pbkdf2:sha256:600000`), brute-force lockout (5 failures → 5-minute block), HMAC-SHA256 CSRF tokens, `HttpOnly` + `SameSite=Lax` sessions, strict CSP/security headers (zero external CDNs).
-- **Universal File Upload Vault** — Upload **any file type** (images, documents, archives, videos, binaries) with drag-and-drop, XHR progress bar, path-traversal sanitization, UUID internal storage, automatic immutable backup (`0444`) to `BACKUP_DIR`, safe image previews (no inline SVG/HTML), and integrity-checked attachment downloads.
-- **Real-Time Watcher + Linux Server Poller** — Supports both `inotify` and `PollingObserver`, paired with a standalone `agent/poller.py` daemon that communicates with the dashboard over HMAC-signed HTTP requests with timestamp TTL + nonce replay protection. Ready for `systemd`.
-- **Honeypot Canary Traps** — Four decoy files (`!_canary_*`) planted across `DATA_DIR`, `dokumen/`, and `uploads/`. Any modification/rename/deletion triggers instant detection, PID attribution & termination, recovery from `BACKUP_DIR`, and full SHA-256 + HMAC re-verification.
-- **Modern SOC Command Console UI** — Fully offline dark command center with sidebar navigation, live status radar, KPI grid, Grid/Table file browser, one-click hash copy, file inspection modal, 4-zone SVG topology diagram, filterable audit logs, and JSON export.
+- **4-Zone Physical Isolation** — Application code (`APP_DIR`), monitored data/uploads (`DATA_DIR`), encrypted read-only backup vault (`BACKUP_DIR`), and SQLite database / secret keys (`STATE_DIR` / `SECRET_DIR`) never live in the same folder.
+- **Encrypted Backup Vault (At-Rest)** — Every mirrored backup and upload in `BACKUP_DIR` is encrypted with **Fernet (AES-128-CBC + HMAC-SHA256)** using a dedicated `backup.key` (`0600`) and locked read-only (`0444`).
+- **SQLite (WAL) Schema v2 + Snapshots** — Stores users, persistent login lockouts, active sessions, multi-node poller registry, virtual folders, file version history, protected manifests, audit hash-chains, and anti-replay nonces in `STATE_DIR/ransomguard.db` (`0600`) with automated read-only snapshots.
+- **SHA-256 + HMAC-SHA256 Cryptographic Integrity** — Every file carries a SHA-256 digest, HMAC-SHA256 file signature, and signed `record_hmac`; the entire manifest carries `manifest_hmac`. Audit entries form a chained ledger (`prev_hash` → `entry_sha256` → `entry_hmac`).
+- **Hardened Login, RBAC & Optional 2FA TOTP** — `scrypt` password hashing, persistent SQLite brute-force lockout, `admin` vs `viewer` RBAC, session revocation, optional RFC 6238 TOTP 2FA, HMAC-SHA256 CSRF tokens, `HttpOnly` + `SameSite=Lax` sessions, and strict CSP/security headers (zero external CDNs).
+- **Universal File Upload Vault** — Upload **any file type** with drag-and-drop, XHR progress bar, virtual folders, automatic file versioning, risky-extension warning badges (`.exe`, `.sh`, `.php`, etc.), path-traversal sanitization, UUID internal storage, encrypted immutable backup (`0444`), safe image previews, and integrity-checked downloads.
+- **Real-Time Watcher + Multi-Node Linux Poller** — Supports `inotify` and `PollingObserver`, plus standalone `agent/poller.py` with unique `node_id` registry, `--auto-restore`, and HMAC-signed HTTP heartbeats with nonce replay protection.
+- **Multi-Channel Alerting & Production Deploy** — Supports Telegram, Discord/Slack Webhooks, and SMTP email; includes `gunicorn`, Nginx TLS config, `systemd` units, `pytest` suite, and GitHub Actions CI.
 
 ---
 
@@ -189,6 +189,12 @@ ransomguard/
 ```
 
 ---
+
+## Automated Tests
+
+```bash
+pytest -v tests/
+```
 
 ## Verification Snapshot
 

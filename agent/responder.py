@@ -1,9 +1,4 @@
-"""agent/responder.py — Respons insiden, vault backup terpisah & verifikasi SHA-256 + HMAC.
-
-Seluruh path mengacu ke shared/config.py sehingga BACKUP_DIR terpisah total
-dari DATA_DIR dan APP_DIR (ransomware yang menyerang DATA_DIR tidak dapat
-menjangkau BACKUP_DIR maupun STATE_DIR/SECRET_DIR).
-"""
+"""agent/responder.py — Respons insiden, vault backup TERENKRIPSI & verifikasi SHA-256 + HMAC."""
 from __future__ import annotations
 
 import logging
@@ -26,7 +21,6 @@ BACKUP_DIR = config.BACKUP_DIR
 HASH_FILE = config.HASH_FILE
 RANSOM_NOTE = config.RANSOM_NOTE
 
-# Proses milik sistem RansomGuard sendiri — tidak pernah jadi tersangka.
 ALLOWLIST_MARKERS = (
     "agent/watcher.py",
     "agent\\watcher.py",
@@ -98,7 +92,6 @@ class PidAttributor:
                         self._open_hits[pid] = self._open_hits.get(pid, 0) + hits
                     score += self._open_hits.get(pid, 0) * 3
                     score += 2
-
                     try:
                         argv = proc.cmdline()
                     except Exception:
@@ -111,7 +104,6 @@ class PidAttributor:
                         score += 2
                     elif cwd and (cwd.startswith(base_str + os.sep) or cwd.startswith(target_str + os.sep)):
                         score += 1
-
                 if score:
                     scores[pid] = score
             except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -253,16 +245,23 @@ def _make_readonly(path: Path) -> None:
         pass
 
 
-def backup_single_file(rel_path: str, src_path: Path, backup_dir: Path = BACKUP_DIR) -> Path:
-    """Salin satu file (mis. upload baru) ke vault backup terpisah & kunci read-only."""
+def backup_single_file(rel_path: str, src_path: Path, backup_dir: Path = BACKUP_DIR) -> tuple[Path, bool]:
+    """Salin satu file ke vault backup terpisah (terenkripsi Fernet bila aktif) & kunci 0444."""
     rel = rel_path.replace("\\", "/")
     dst = backup_dir / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         _make_writable(dst)
-    shutil.copy2(src_path, dst)
+    plaintext = src_path.read_bytes()
+    encrypted = False
+    if config.ENCRYPT_BACKUP:
+        payload = security.encrypt_backup_bytes(plaintext)
+        encrypted = True
+    else:
+        payload = plaintext
+    dst.write_bytes(payload)
     _make_readonly(dst)
-    return dst
+    return dst, encrypted
 
 
 def delete_from_vault_and_data(rel_path: str) -> None:
@@ -276,11 +275,10 @@ def delete_from_vault_and_data(rel_path: str) -> None:
 
 
 def restore_from_backup(target_dir: Path = TARGET_DIR, backup_dir: Path = BACKUP_DIR) -> list[str]:
-    """Bersihkan sisa serangan lalu pulihkan semua berkas dari vault backup terpisah."""
+    """Bersihkan sisa serangan lalu pulihkan (dekripsi otomatis bila terenkripsi) dari vault."""
     restored: list[str] = []
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1) Hapus berkas terenkripsi & catatan tebusan di DATA_DIR
     for locked in target_dir.rglob("*.locked"):
         try:
             _make_writable(locked)
@@ -294,40 +292,50 @@ def restore_from_backup(target_dir: Path = TARGET_DIR, backup_dir: Path = BACKUP
         except OSError:
             pass
 
-    # 2) Salin ulang semua berkas dari BACKUP_DIR (dummy, canary, & upload user)
     if not backup_dir.exists():
         log.error("BACKUP_DIR tidak ditemukan: %s", backup_dir)
         return restored
 
+    db_snap_dir = config.DB_BACKUP_DIR.resolve()
     for src in backup_dir.rglob("*"):
         if not src.is_file():
+            continue
+        if db_snap_dir in src.resolve().parents or src.resolve() == db_snap_dir:
             continue
         rel = src.relative_to(backup_dir)
         dst = target_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
             _make_writable(dst)
-        shutil.copy2(src, dst)
+        plaintext, _ = security.read_backup_bytes(src)
+        dst.write_bytes(plaintext)
         _make_writable(dst)
         restored.append(str(rel).replace("\\", "/"))
 
-    log.info("Pemulihan selesai: %d berkas dipulihkan dari vault %s.", len(restored), backup_dir)
+    log.info("Pemulihan selesai: %d berkas dipulihkan & didekripsi dari vault %s.", len(restored), backup_dir)
     return restored
 
 
 def verify_integrity_full(target_dir: Path = TARGET_DIR, backup_dir: Path = BACKUP_DIR) -> dict:
-    """Verifikasi menyeluruh SHA-256 + HMAC-SHA256 pada DATA_DIR, BACKUP_DIR, manifest & audit chain."""
     manifest, manifest_valid, manifest_reason = security.load_manifest()
     files: dict[str, dict] = manifest.get("files") or {}
 
     total = len(files)
     data_ok = 0
     backup_ok = 0
+    enc_count = 0
     issues: list[dict] = []
 
     for rel, rec in sorted(files.items()):
-        d_ok, d_msg = security.verify_file_record(rec, target_dir / rel)
-        b_ok, b_msg = security.verify_file_record(rec, backup_dir / rel)
+        d_ok, d_msg = security.verify_file_record(rec, target_dir / rel, is_backup=False)
+        b_path = backup_dir / rel
+        b_ok, b_msg = security.verify_file_record(rec, b_path, is_backup=True)
+        if b_path.exists():
+            try:
+                if security.is_encrypted_backup_bytes(b_path.read_bytes()[:8]):
+                    enc_count += 1
+            except OSError:
+                pass
         if d_ok:
             data_ok += 1
         else:
@@ -338,7 +346,6 @@ def verify_integrity_full(target_dir: Path = TARGET_DIR, backup_dir: Path = BACK
             issues.append({"zone": "BACKUP", "file": rel, "reason": b_msg})
 
     audit_ok, audit_count, audit_msg = security.verify_audit_chain()
-
     data_pct = (data_ok / total * 100.0) if total else 0.0
     backup_pct = (backup_ok / total * 100.0) if total else 0.0
     return {
@@ -347,31 +354,35 @@ def verify_integrity_full(target_dir: Path = TARGET_DIR, backup_dir: Path = BACK
         "data_percent": data_pct,
         "backup_ok": backup_ok,
         "backup_percent": backup_pct,
+        "backup_encrypted_count": enc_count,
+        "backup_encrypted": bool(total > 0 and enc_count == total),
         "manifest_valid": manifest_valid,
         "manifest_reason": manifest_reason,
         "audit_chain_valid": audit_ok,
         "audit_entries": audit_count,
         "audit_reason": audit_msg,
         "key_fingerprint": security.key_fingerprint(),
+        "backup_key_fingerprint": security.backup_key_fingerprint(),
         "issues": issues,
     }
 
 
 def verify_integrity(target_dir: Path = TARGET_DIR, hash_file: Path = HASH_FILE) -> float:
-    """Wrapper kompatibel: kembalikan persen berkas utuh (SHA-256 + HMAC-SHA256)."""
     res = verify_integrity_full(target_dir=target_dir, backup_dir=BACKUP_DIR)
     if not res["manifest_valid"]:
         log.error("Manifest HMAC tidak valid: %s", res["manifest_reason"])
     for iss in res["issues"]:
         log.error("Integritas GAGAL [%s] %s: %s", iss["zone"], iss["file"], iss["reason"])
     log.info(
-        "Verifikasi integritas: DATA %d/%d (%.1f%%), BACKUP %d/%d (%.1f%%), Manifest HMAC: %s, Audit Chain: %s",
+        "Verifikasi integritas: DATA %d/%d (%.1f%%), BACKUP %d/%d (%.1f%%, encrypted=%d/%d), Manifest HMAC: %s, Audit Chain: %s",
         res["data_ok"],
         res["total"],
         res["data_percent"],
         res["backup_ok"],
         res["total"],
         res["backup_percent"],
+        res["backup_encrypted_count"],
+        res["total"],
         "VALID" if res["manifest_valid"] else "INVALID",
         "VALID" if res["audit_chain_valid"] else "INVALID",
     )

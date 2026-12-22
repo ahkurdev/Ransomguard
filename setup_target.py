@@ -1,19 +1,7 @@
-"""setup_target.py — Menyiapkan 4 zona terpisah RansomGuard & file jebakan.
-
-Zona yang disiapkan (semuanya TERPISAH dari folder kode aplikasi):
-1. DATA_DIR   : berkas dummy + uploads/ + 4 file jebakan canary ("FUCK YOU")
-2. BACKUP_DIR : vault cadangan read-only (0444), DI LUAR DATA_DIR
-3. STATE_DIR  : state.json, manifest.json (SHA-256 + HMAC-SHA256), users.json, audit log
-4. SECRET_DIR : hmac.key (0600) & flask.key (0600)
-
-Jalankan:
-    python setup_target.py                  # reset dummy & canary (file upload tetap aman)
-    python setup_target.py --purge-uploads  # reset total termasuk file upload
-"""
+"""setup_target.py — Menyiapkan 4 zona terpisah, vault terenkripsi & file jebakan."""
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import stat
 import sys
@@ -21,7 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shared import auth, config, security, state
+from agent import responder
+from shared import auth, config, db, security, state
 
 TARGET_DIR = config.DATA_DIR
 BACKUP_DIR = config.BACKUP_DIR
@@ -53,13 +42,6 @@ def _make_writable(path: Path) -> None:
         pass
 
 
-def _make_readonly(path: Path) -> None:
-    try:
-        path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
-    except OSError:
-        pass
-
-
 def _remove_file_if_exists(path: Path) -> None:
     if path.exists():
         _make_writable(path)
@@ -82,11 +64,13 @@ def make_dummy_images() -> None:
             (foto_dir / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"DUMMY" * 200)
 
 
-def _clear_dir(path: Path, preserve_uploads: bool = False) -> None:
+def _clear_dir(path: Path, *, preserve_uploads: bool = False, preserve_db_snaps: bool = False) -> None:
     if not path.exists():
         return
     for item in list(path.iterdir()):
         if preserve_uploads and item.name == "uploads" and item.is_dir():
+            continue
+        if preserve_db_snaps and item.name == "_db_snapshots" and item.is_dir():
             continue
         if item.is_dir():
             for child in item.rglob("*"):
@@ -99,17 +83,17 @@ def _clear_dir(path: Path, preserve_uploads: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Siapkan zona terpisah & file jebakan RansomGuard.")
+    parser = argparse.ArgumentParser(description="Siapkan zona terpisah, vault terenkripsi & file jebakan RansomGuard.")
     parser.add_argument("--purge-uploads", action="store_true", help="Hapus juga seluruh file upload pengguna.")
     args = parser.parse_args()
 
     config.ensure_zones()
-    # Pastikan kunci HMAC & akun admin tersedia sebelum menandatangani manifest
+    db.init_db()
     security.get_hmac_key()
+    security.get_backup_key()
     security.get_flask_secret()
     admin_user, generated_pass = auth.ensure_default_admin()
 
-    # Simpan record upload yang masih ada bila --purge-uploads tidak dipakai
     preserved_uploads: dict[str, dict] = {}
     if not args.purge_uploads:
         old_manifest, old_valid, _ = security.load_manifest()
@@ -121,11 +105,9 @@ def main() -> None:
                     if bak.exists() or src.exists():
                         preserved_uploads[rel] = rec
 
-    # Bersihkan DATA_DIR dan BACKUP_DIR (uploads tetap disimpan jika tidak di-purge)
     _clear_dir(TARGET_DIR, preserve_uploads=not args.purge_uploads)
-    _clear_dir(BACKUP_DIR, preserve_uploads=not args.purge_uploads)
+    _clear_dir(BACKUP_DIR, preserve_uploads=not args.purge_uploads, preserve_db_snaps=True)
 
-    # Bersihkan sisa .locked / catatan tebusan di uploads bila ada
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     if not args.purge_uploads:
         for locked in UPLOAD_DIR.rglob("*.locked"):
@@ -134,35 +116,29 @@ def main() -> None:
         for canary_in_up in UPLOAD_DIR.glob("!_canary_*"):
             _remove_file_if_exists(canary_in_up)
 
-    # 1) Buat berkas dummy
+    # 1) Dummy
     for rel, content in DUMMY_TEXTS.items():
         path = TARGET_DIR / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
     make_dummy_images()
 
-    # 2) Tanam 4 file jebakan (canary) berisi "FUCK YOU"
+    # 2) Canary traps
     for rel in CANARY_REL_PATHS:
         canary = TARGET_DIR / rel
         canary.parent.mkdir(parents=True, exist_ok=True)
         canary.write_text(CANARY_CONTENT, encoding="utf-8")
 
-    # 3) Salin ke vault BACKUP_DIR terpisah (read-only 0444) + bangun manifest SHA-256 & HMAC-SHA256
+    # 3) Vault backup terenkripsi (Fernet RGE1:) & manifest SHA-256 + HMAC-SHA256
     records: dict[str, dict] = {}
     canary_set = {r.replace("\\", "/") for r in CANARY_REL_PATHS}
 
-    # Dummy & canary
     for rel in sorted(list(DUMMY_TEXTS.keys()) + ["foto/foto-kampus.png", "foto/foto-kelas.png"] + CANARY_REL_PATHS):
         rel_norm = rel.replace("\\", "/")
         src = TARGET_DIR / rel_norm
         if not src.exists():
             continue
-        dst = BACKUP_DIR / rel_norm
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if dst.exists():
-            _make_writable(dst)
-        shutil.copy2(src, dst)
-        _make_readonly(dst)
+        _, is_enc = responder.backup_single_file(rel_norm, src, BACKUP_DIR)
         kind = "canary" if rel_norm in canary_set else "dummy"
         mime = "image/png" if rel_norm.endswith(".png") else ("text/csv" if rel_norm.endswith(".csv") else "text/plain")
         records[rel_norm] = security.build_file_record(
@@ -170,54 +146,55 @@ def main() -> None:
             src,
             kind=kind,
             original_name=src.name,
+            folder="Sistem",
+            encrypted_backup=is_enc,
             mime_type=mime,
             uploaded_by="system",
         )
 
-    # Pertahankan dan pulihkan upload user yang sah dari vault bila sempat terkunci
     for rel, rec in preserved_uploads.items():
         bak = BACKUP_DIR / rel
         src = TARGET_DIR / rel
         if bak.exists() and not src.exists():
             src.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(bak, src)
+            plaintext, _ = security.read_backup_bytes(bak)
+            src.write_bytes(plaintext)
             _make_writable(src)
         if src.exists() and not bak.exists():
-            bak.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, bak)
-            _make_readonly(bak)
+            responder.backup_single_file(rel, src, BACKUP_DIR)
         if src.exists():
             records[rel] = rec
 
     security.save_manifest(records)
+    snap = db.snapshot_db()
 
-    # 4) Reset status dashboard & catat audit chain
     state.reset_state()
     state.add_event(
         "info",
-        f"Setup 4-zona selesai: {len(records)} berkas ({len(CANARY_REL_PATHS)} canary FUCK YOU), "
-        f"vault backup terpisah terkunci read-only, manifest SHA-256 + HMAC-SHA256 ditandatangani",
+        f"Setup 4-zona selesai: {len(records)} berkas ({len(CANARY_REL_PATHS)} canary), "
+        f"vault {'terenkripsi Fernet' if config.ENCRYPT_BACKUP else 'plaintext'} read-only, "
+        f"snapshot SQLite {snap.name}",
         actor="system",
     )
 
     dummy_count = sum(1 for r in records.values() if r.get("kind") == "dummy")
     upload_count = sum(1 for r in records.values() if r.get("kind") == "upload")
-    print("Setup RansomGuard (4 Zona Terpisah) selesai.")
+    print("Setup RansomGuard (4 Zona Terpisah + Encrypted Vault + SQLite WAL) selesai.")
     print(f"  [1] APP_DIR (Sistem)      : {config.APP_DIR}")
     print(f"  [2] DATA_DIR (Data/Upload): {config.DATA_DIR}")
-    print(f"  [3] BACKUP_DIR (Vault RO) : {config.BACKUP_DIR}")
-    print(f"  [4] STATE_DIR (Manifest)  : {config.STATE_DIR}")
+    print(f"  [3] BACKUP_DIR (Vault RO) : {config.BACKUP_DIR} ({'ENCRYPTED' if config.ENCRYPT_BACKUP else 'PLAIN'})")
+    print(f"  [4] STATE_DIR (SQLite)    : {config.DB_FILE}")
     print(f"  [5] SECRET_DIR (Kunci)    : {config.SECRET_DIR}")
     print(f"  Berkas dummy              : {dummy_count}")
     print(f"  File jebakan canary       : {len(CANARY_REL_PATHS)}")
     print(f"  File upload dipertahankan : {upload_count}")
     print(f"  HMAC Key Fingerprint      : {security.key_fingerprint()}")
-    print(f"  Manifest HMAC             : DITANDATANGANI (SHA-256 + HMAC-SHA256)")
+    print(f"  Backup Key Fingerprint    : {security.backup_key_fingerprint()}")
+    print(f"  SQLite Snapshot           : {snap.name}")
     if generated_pass:
-        print(f"  Admin Awal                : {admin_user} / {generated_pass} (juga di {config.INITIAL_ADMIN_FILE})")
+        print(f"  Admin Awal                : {admin_user} / {generated_pass} (di {config.INITIAL_ADMIN_FILE})")
     else:
         print(f"  Admin                     : {admin_user} (aktif)")
-    print("  Status dashboard          : AMAN")
 
 
 if __name__ == "__main__":

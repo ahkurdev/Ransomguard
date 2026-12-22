@@ -1,16 +1,14 @@
-"""shared/security.py — Lapisan keamanan SHA-256 + HMAC-SHA256 + SQLite RansomGuard.
+"""shared/security.py — Lapisan kriptografi SHA-256 + HMAC-SHA256 + Fernet Vault Encryption.
 
-Menyediakan:
-1. Manajemen kunci 256-bit terpisah (`hmac.key` & `flask.key`, izin 0600).
-2. Hash SHA-256 & HMAC-SHA256 berkas serta data.
-3. Manifest terkanonisasi disimpan di **SQLite** (`files` + `meta.manifest_hmac`)
-   sehingga manipulasi baris database langsung terdeteksi oleh HMAC-SHA256.
-4. Rantai audit tamper-evident di **SQLite** (`audit_logs`):
-   `prev_hash` + `entry_sha256` + `entry_hmac`.
-5. Penandatanganan & verifikasi request HTTP (Poller Linux <-> Dashboard)
-   dengan proteksi replay di tabel SQLite `nonces`.
-6. Token CSRF berbasis HMAC-SHA256.
-7. Sanitasi nama file upload (semua jenis file diterima, anti path traversal).
+Fitur:
+1. Manajemen 3 kunci terpisah di `SECRET_DIR` (izin 0600):
+   - `hmac.key`   : tanda tangan HMAC-SHA256 (manifest, audit chain, CSRF, API poller)
+   - `backup.key` : kunci enkripsi vault backup at-rest (Fernet AES-128-CBC + HMAC-SHA256)
+   - `flask.key`  : secret session cookie Flask
+2. SHA-256 & HMAC-SHA256 per berkas, record SQLite, manifest keseluruhan, dan rantai audit.
+3. Enkripsi & dekripsi otomatis salinan vault backup (`RGE1:` envelope).
+4. Anti-replay API signature (timestamp TTL + nonce cache SQLite).
+5. Deteksi ekstensi file berisiko & sanitasi nama file anti path traversal.
 """
 from __future__ import annotations
 
@@ -26,10 +24,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from cryptography.fernet import Fernet, InvalidToken
+
 from shared import config, db
 
 _lock = threading.Lock()
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._\-() ]+")
+BACKUP_ENC_MAGIC = b"RGE1:"
 
 
 def _now_iso() -> str:
@@ -70,7 +71,7 @@ def _write_atomic_json(path: Path, obj: Any, mode: int = 0o600) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Manajemen kunci 256-bit
+# Manajemen kunci 256-bit (HMAC, Backup Vault Encryption, Flask)
 # ---------------------------------------------------------------------------
 def get_hmac_key() -> bytes:
     env_key = os.environ.get("RANSOMGUARD_HMAC_KEY", "").strip()
@@ -96,6 +97,20 @@ def get_hmac_key() -> bytes:
     return key
 
 
+def get_backup_key() -> bytes:
+    env_key = os.environ.get("RANSOMGUARD_BACKUP_KEY", "").strip()
+    if env_key:
+        return env_key.encode("utf-8")
+    config.ensure_zones()
+    if config.BACKUP_KEY_FILE.exists():
+        raw = config.BACKUP_KEY_FILE.read_bytes().strip()
+        if raw:
+            return raw
+    key = Fernet.generate_key()
+    _write_private_bytes(config.BACKUP_KEY_FILE, key + b"\n")
+    return key
+
+
 def get_flask_secret() -> str:
     env_secret = os.environ.get("RANSOMGUARD_SECRET_KEY", "").strip()
     if env_secret:
@@ -112,6 +127,37 @@ def get_flask_secret() -> str:
 
 def key_fingerprint() -> str:
     return hashlib.sha256(get_hmac_key()).hexdigest()[:16]
+
+
+def backup_key_fingerprint() -> str:
+    return hashlib.sha256(get_backup_key()).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
+# Enkripsi vault backup at-rest (Fernet AES-128-CBC + HMAC-SHA256)
+# ---------------------------------------------------------------------------
+def encrypt_backup_bytes(plaintext: bytes) -> bytes:
+    token = Fernet(get_backup_key()).encrypt(plaintext)
+    return BACKUP_ENC_MAGIC + token
+
+
+def is_encrypted_backup_bytes(raw: bytes) -> bool:
+    return raw.startswith(BACKUP_ENC_MAGIC)
+
+
+def read_backup_bytes(backup_path: Path) -> tuple[bytes, bool]:
+    """Baca salinan backup (otomatis dekripsi bila terenkripsi `RGE1:`).
+
+    Returns: (plaintext_bytes, was_encrypted)
+    """
+    raw = backup_path.read_bytes()
+    if raw.startswith(BACKUP_ENC_MAGIC):
+        token = raw[len(BACKUP_ENC_MAGIC):]
+        try:
+            return Fernet(get_backup_key()).decrypt(token), True
+        except InvalidToken as exc:
+            raise ValueError("Kunci backup tidak cocok atau berkas vault terenkripsi rusak!") from exc
+    return raw, False
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +181,11 @@ def hmac_sha256_hex(message: str | bytes, key: bytes | None = None) -> str:
     return hmac.new(k, raw, hashlib.sha256).hexdigest()
 
 
+def hmac_sha256_bytes(data: bytes, key: bytes | None = None) -> str:
+    k = get_hmac_key() if key is None else key
+    return hmac.new(k, data, hashlib.sha256).hexdigest()
+
+
 def hmac_sha256_file(path: Path, key: bytes | None = None) -> str:
     k = get_hmac_key() if key is None else key
     mac = hmac.new(k, digestmod=hashlib.sha256)
@@ -148,14 +199,20 @@ def compare_digest_safe(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
+def is_risky_filename(name: str) -> bool:
+    _, dot, ext = name.rpartition(".")
+    return bool(dot and f".{ext.lower()}" in config.RISKY_EXTENSIONS)
+
+
 # ---------------------------------------------------------------------------
-# Manifest bertanda tangan di SQLite (`files` + `meta.manifest_hmac`)
+# Manifest bertanda tangan di SQLite
 # ---------------------------------------------------------------------------
 def _canonical_json(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _row_to_record(row: Any) -> dict[str, Any]:
+    keys = row.keys()
     return {
         "rel_path": row["rel_path"],
         "size": int(row["size"]),
@@ -163,6 +220,10 @@ def _row_to_record(row: Any) -> dict[str, Any]:
         "file_hmac": row["file_hmac"],
         "kind": row["kind"],
         "original_name": row["original_name"],
+        "folder": row["folder"] if "folder" in keys else "Umum",
+        "version": int(row["version"]) if "version" in keys else 1,
+        "is_risky": bool(row["is_risky"]) if "is_risky" in keys else False,
+        "encrypted_backup": bool(row["encrypted_backup"]) if "encrypted_backup" in keys else False,
         "file_id": row["file_id"],
         "mime_type": row["mime_type"],
         "uploaded_by": row["uploaded_by"],
@@ -173,7 +234,7 @@ def _row_to_record(row: Any) -> dict[str, Any]:
 
 def _compute_manifest_hmac(files: dict[str, dict[str, Any]], updated_at: str) -> str:
     body = {
-        "version": 3,
+        "version": 4,
         "storage": "SQLite",
         "algorithm": "SHA-256 + HMAC-SHA256",
         "key_fingerprint": key_fingerprint(),
@@ -183,17 +244,40 @@ def _compute_manifest_hmac(files: dict[str, dict[str, Any]], updated_at: str) ->
     return hmac_sha256_hex(_canonical_json(body))
 
 
+def _record_body_for_hmac(rec: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "rel_path": rec["rel_path"].replace("\\", "/"),
+        "size": int(rec["size"]),
+        "sha256": rec["sha256"],
+        "file_hmac": rec["file_hmac"],
+        "kind": rec["kind"],
+        "original_name": rec["original_name"],
+        "folder": rec.get("folder", "Umum"),
+        "version": int(rec.get("version", 1)),
+        "is_risky": bool(rec.get("is_risky", False)),
+        "encrypted_backup": bool(rec.get("encrypted_backup", False)),
+        "file_id": rec.get("file_id", ""),
+        "mime_type": rec.get("mime_type", "application/octet-stream"),
+        "uploaded_by": rec.get("uploaded_by", "system"),
+        "uploaded_at": rec.get("uploaded_at", ""),
+    }
+
+
 def build_file_record(
     rel_path: str,
     full_path: Path,
     *,
     kind: str = "dummy",
     original_name: str | None = None,
+    folder: str = "Umum",
+    version: int = 1,
+    encrypted_backup: bool = False,
     file_id: str | None = None,
     mime_type: str = "application/octet-stream",
     uploaded_by: str = "system",
     uploaded_at: str | None = None,
 ) -> dict[str, Any]:
+    orig = original_name or Path(rel_path).name
     size = full_path.stat().st_size
     digest = sha256_file(full_path)
     file_mac = hmac_sha256_file(full_path)
@@ -204,7 +288,11 @@ def build_file_record(
         "sha256": digest,
         "file_hmac": file_mac,
         "kind": kind,
-        "original_name": original_name or Path(rel_path).name,
+        "original_name": orig,
+        "folder": folder,
+        "version": int(version),
+        "is_risky": is_risky_filename(orig) if kind == "upload" else False,
+        "encrypted_backup": bool(encrypted_backup),
         "file_id": file_id or "",
         "mime_type": mime_type,
         "uploaded_by": uploaded_by,
@@ -214,24 +302,42 @@ def build_file_record(
     return record_body
 
 
-def verify_file_record(record: dict[str, Any], target_path: Path) -> tuple[bool, str]:
-    if not isinstance(record, dict) or "record_hmac" not in record:
-        return False, "record tidak valid / tanpa HMAC"
+def verify_file_bytes_against_record(record: dict[str, Any], plaintext: bytes) -> tuple[bool, str]:
     sig = str(record.get("record_hmac", ""))
-    body = {k: v for k, v in record.items() if k != "record_hmac"}
-    expected_sig = hmac_sha256_hex(_canonical_json(body))
+    expected_sig = hmac_sha256_hex(_canonical_json(_record_body_for_hmac(record)))
     if not compare_digest_safe(sig, expected_sig):
         return False, "record_hmac tidak cocok (baris SQLite dimanipulasi)"
+    if len(plaintext) != int(record.get("size", -1)):
+        return False, f"ukuran berubah ({len(plaintext)} != {record.get('size')})"
+    if not compare_digest_safe(sha256_bytes(plaintext), str(record.get("sha256", ""))):
+        return False, "SHA-256 tidak cocok"
+    if not compare_digest_safe(hmac_sha256_bytes(plaintext), str(record.get("file_hmac", ""))):
+        return False, "HMAC-SHA256 berkas tidak cocok"
+    return True, "OK"
+
+
+def verify_file_record(record: dict[str, Any], target_path: Path, *, is_backup: bool = False) -> tuple[bool, str]:
+    if not isinstance(record, dict) or "record_hmac" not in record:
+        return False, "record tidak valid / tanpa HMAC"
     if not target_path.exists():
         return False, "berkas hilang"
+    if is_backup:
+        try:
+            plaintext, _ = read_backup_bytes(target_path)
+        except Exception as exc:
+            return False, str(exc)
+        return verify_file_bytes_against_record(record, plaintext)
+
+    sig = str(record.get("record_hmac", ""))
+    expected_sig = hmac_sha256_hex(_canonical_json(_record_body_for_hmac(record)))
+    if not compare_digest_safe(sig, expected_sig):
+        return False, "record_hmac tidak cocok (baris SQLite dimanipulasi)"
     actual_size = target_path.stat().st_size
-    if actual_size != record.get("size"):
+    if actual_size != int(record.get("size", -1)):
         return False, f"ukuran berubah ({actual_size} != {record.get('size')})"
-    actual_sha = sha256_file(target_path)
-    if not compare_digest_safe(actual_sha, str(record.get("sha256", ""))):
+    if not compare_digest_safe(sha256_file(target_path), str(record.get("sha256", ""))):
         return False, "SHA-256 tidak cocok"
-    actual_mac = hmac_sha256_file(target_path)
-    if not compare_digest_safe(actual_mac, str(record.get("file_hmac", ""))):
+    if not compare_digest_safe(hmac_sha256_file(target_path), str(record.get("file_hmac", ""))):
         return False, "HMAC-SHA256 berkas tidak cocok"
     return True, "OK"
 
@@ -241,7 +347,7 @@ def _persist_manifest_meta(conn: Any, files: dict[str, dict[str, Any]]) -> dict[
     normalized = {k.replace("\\", "/"): v for k, v in sorted(files.items())}
     manifest_hmac = _compute_manifest_hmac(normalized, updated_at)
     pairs = {
-        "manifest_version": "3",
+        "manifest_version": "4",
         "manifest_algorithm": "SHA-256 + HMAC-SHA256",
         "manifest_key_fp": key_fingerprint(),
         "manifest_updated_at": updated_at,
@@ -254,7 +360,7 @@ def _persist_manifest_meta(conn: Any, files: dict[str, dict[str, Any]]) -> dict[
             (k, v),
         )
     return {
-        "version": 3,
+        "version": 4,
         "storage": "SQLite",
         "algorithm": "SHA-256 + HMAC-SHA256",
         "key_fingerprint": key_fingerprint(),
@@ -282,17 +388,22 @@ def save_manifest(files: dict[str, dict[str, Any]]) -> dict[str, Any]:
                 conn.execute(
                     """
                     INSERT INTO files(
-                        rel_path, file_id, original_name, size, mime_type,
-                        kind, sha256, file_hmac, record_hmac, uploaded_by, uploaded_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        rel_path, file_id, original_name, folder, size, mime_type,
+                        kind, version, is_risky, encrypted_backup,
+                        sha256, file_hmac, record_hmac, uploaded_by, uploaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rel,
                         rec.get("file_id", ""),
                         rec.get("original_name", Path(rel).name),
+                        rec.get("folder", "Umum"),
                         int(rec["size"]),
                         rec.get("mime_type", "application/octet-stream"),
                         rec.get("kind", "dummy"),
+                        int(rec.get("version", 1)),
+                        1 if rec.get("is_risky") else 0,
+                        1 if rec.get("encrypted_backup") else 0,
                         rec["sha256"],
                         rec["file_hmac"],
                         rec["record_hmac"],
@@ -318,7 +429,7 @@ def load_manifest() -> tuple[dict[str, Any], bool, str]:
     sig = meta_rows.get("manifest_hmac", "")
     updated_at = meta_rows.get("manifest_updated_at", "")
     manifest = {
-        "version": 3,
+        "version": 4,
         "storage": "SQLite",
         "algorithm": meta_rows.get("manifest_algorithm", "SHA-256 + HMAC-SHA256"),
         "key_fingerprint": meta_rows.get("manifest_key_fp", key_fingerprint()),
@@ -342,15 +453,20 @@ def upsert_manifest_file(record: dict[str, Any]) -> dict[str, Any]:
             conn.execute(
                 """
                 INSERT INTO files(
-                    rel_path, file_id, original_name, size, mime_type,
-                    kind, sha256, file_hmac, record_hmac, uploaded_by, uploaded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    rel_path, file_id, original_name, folder, size, mime_type,
+                    kind, version, is_risky, encrypted_backup,
+                    sha256, file_hmac, record_hmac, uploaded_by, uploaded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(rel_path) DO UPDATE SET
                     file_id=excluded.file_id,
                     original_name=excluded.original_name,
+                    folder=excluded.folder,
                     size=excluded.size,
                     mime_type=excluded.mime_type,
                     kind=excluded.kind,
+                    version=excluded.version,
+                    is_risky=excluded.is_risky,
+                    encrypted_backup=excluded.encrypted_backup,
                     sha256=excluded.sha256,
                     file_hmac=excluded.file_hmac,
                     record_hmac=excluded.record_hmac,
@@ -361,9 +477,13 @@ def upsert_manifest_file(record: dict[str, Any]) -> dict[str, Any]:
                     rel,
                     record.get("file_id", ""),
                     record.get("original_name", Path(rel).name),
+                    record.get("folder", "Umum"),
                     int(record["size"]),
                     record.get("mime_type", "application/octet-stream"),
                     record.get("kind", "dummy"),
+                    int(record.get("version", 1)),
+                    1 if record.get("is_risky") else 0,
+                    1 if record.get("encrypted_backup") else 0,
                     record["sha256"],
                     record["file_hmac"],
                     record["record_hmac"],
@@ -371,6 +491,27 @@ def upsert_manifest_file(record: dict[str, Any]) -> dict[str, Any]:
                     record.get("uploaded_at", _now_iso()),
                 ),
             )
+            if record.get("kind") == "upload":
+                conn.execute(
+                    """
+                    INSERT INTO file_versions(
+                        file_id, rel_path, original_name, folder, version,
+                        size, sha256, file_hmac, uploaded_by, uploaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.get("file_id", ""),
+                        rel,
+                        record.get("original_name", Path(rel).name),
+                        record.get("folder", "Umum"),
+                        int(record.get("version", 1)),
+                        int(record["size"]),
+                        record["sha256"],
+                        record["file_hmac"],
+                        record.get("uploaded_by", "system"),
+                        record.get("uploaded_at", _now_iso()),
+                    ),
+                )
             rows = conn.execute("SELECT * FROM files ORDER BY rel_path ASC").fetchall()
             files = {r["rel_path"]: _row_to_record(r) for r in rows}
             manifest = _persist_manifest_meta(conn, files)
@@ -407,12 +548,12 @@ def is_trusted_file(rel_path: str, file_path: Path) -> bool:
     rec = (manifest.get("files") or {}).get(rel)
     if not rec:
         return False
-    ok, _ = verify_file_record(rec, file_path)
+    ok, _ = verify_file_record(rec, file_path, is_backup=False)
     return ok
 
 
 # ---------------------------------------------------------------------------
-# Tamper-evident Audit Log Chain di SQLite (`audit_logs`)
+# Tamper-evident Audit Log Chain di SQLite
 # ---------------------------------------------------------------------------
 def append_audit(
     kind: str,
@@ -467,7 +608,7 @@ def verify_audit_chain() -> tuple[bool, int, str]:
         return True, 0, "Audit log kosong"
 
     prev_hash = "0" * 64
-    for idx, row in enumerate(rows, start=1):
+    for row in rows:
         if row["prev_hash"] != prev_hash:
             return False, len(rows), f"Rantai hash putus di seq #{row['seq']}"
         body = {
@@ -565,7 +706,7 @@ def verify_csrf_token(session_nonce: str, token: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Sanitasi nama file upload (semua jenis file diterima)
+# Sanitasi nama file upload
 # ---------------------------------------------------------------------------
 def sanitize_original_filename(raw_name: str) -> str:
     base = raw_name.replace("\\", "/").split("/")[-1].replace("\x00", "").strip()

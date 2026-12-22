@@ -1,22 +1,11 @@
 """shared/config.py — Konfigurasi zona terpisah RansomGuard.
 
-Prinsip keamanan: kode sistem, berkas data/upload pengguna, backup vault,
-dan state/kunci kriptografi TIDAK BOLEH berada dalam satu folder yang sama.
-
-Empat zona independen:
+Empat zona independen (tidak pernah tumpang tindih):
 1. APP_DIR    : kode program (agent/, dashboard/, shared/, simulator/)
 2. DATA_DIR   : folder yang dipantau (dokumen dummy, canary, uploads/)
-3. BACKUP_DIR : vault cadangan read-only (TERPISAH dari DATA_DIR)
-4. STATE_DIR  : status, manifest SHA-256/HMAC, metadata upload, users, audit log
-5. SECRET_DIR : kunci HMAC-SHA256 (0600) & Flask session secret (0600)
-
-Mode otomatis:
-- Di server Linux (root / unit systemd dengan /var/lib/ransomguard):
-  /srv/ransomguard/files, /var/backups/ransomguard,
-  /var/lib/ransomguard/state, /etc/ransomguard
-- Di WSL / user biasa (tanpa sudo):
-  ~/ransomguard-zones/{files,vault-backup,system-state,secrets}
-- Semua path dapat di-override melalui environment variable.
+3. BACKUP_DIR : vault cadangan read-only + TERENKRIPSI (TERPISAH dari DATA_DIR)
+4. STATE_DIR  : database SQLite WAL (ransomguard.db), lock, legacy export
+5. SECRET_DIR : kunci HMAC-SHA256, kunci enkripsi backup, Flask secret (0600)
 """
 from __future__ import annotations
 
@@ -27,7 +16,6 @@ APP_DIR = Path(__file__).resolve().parent.parent
 
 
 def _resolve_default_zones() -> tuple[Path, Path, Path, Path]:
-    # Cek apakah deployment server Linux produksi sudah disiapkan / writable
     if os.name == "posix" and os.geteuid() == 0:
         return (
             Path("/srv/ransomguard/files"),
@@ -43,7 +31,6 @@ def _resolve_default_zones() -> tuple[Path, Path, Path, Path]:
             prod_root / "state",
             Path("/etc/ransomguard") if os.access("/etc/ransomguard", os.W_OK) else prod_root / "secrets",
         )
-    # User-space terpisah (di luar folder kode proyek APP_DIR)
     home_base = Path.home() / "ransomguard-zones"
     return (
         home_base / "files",
@@ -64,6 +51,7 @@ def _env_path(key: str, default: Path) -> Path:
 DATA_DIR = _env_path("RANSOMGUARD_DATA_DIR", _def_data)
 UPLOAD_DIR = _env_path("RANSOMGUARD_UPLOAD_DIR", DATA_DIR / "uploads")
 BACKUP_DIR = _env_path("RANSOMGUARD_BACKUP_DIR", _def_backup)
+DB_BACKUP_DIR = BACKUP_DIR / "_db_snapshots"
 STATE_DIR = _env_path("RANSOMGUARD_STATE_DIR", _def_state)
 SECRET_DIR = _env_path("RANSOMGUARD_SECRET_DIR", _def_secret)
 
@@ -77,6 +65,7 @@ AUDIT_LOG_FILE = STATE_DIR / "audit_chain.jsonl"
 NONCE_FILE = STATE_DIR / "nonces.json"
 
 HMAC_KEY_FILE = SECRET_DIR / "hmac.key"
+BACKUP_KEY_FILE = SECRET_DIR / "backup.key"
 FLASK_KEY_FILE = SECRET_DIR / "flask.key"
 INITIAL_ADMIN_FILE = SECRET_DIR / "initial_admin.txt"
 
@@ -86,19 +75,28 @@ MAX_CONTENT_LENGTH = MAX_UPLOAD_MB * 1024 * 1024
 SIGNATURE_TTL_SECONDS = int(os.environ.get("RANSOMGUARD_SIG_TTL", "120"))
 POLLER_SERVER_URL = os.environ.get("RANSOMGUARD_SERVER_URL", "http://127.0.0.1:5000").rstrip("/")
 POLLER_INTERVAL_SECONDS = float(os.environ.get("RANSOMGUARD_POLLER_INTERVAL", "2.0"))
+ENCRYPT_BACKUP = os.environ.get("RANSOMGUARD_ENCRYPT_BACKUP", "1").strip() != "0"
 
-# Pesan file jebakan (canary) — wajib tetap di dalam DATA_DIR dan tidak pernah
-# disentuh aktivitas normal. Begitu tersentuh, agen langsung memutus proses pelaku.
-CANARY_CONTENT = (
+# Ekstensi yang diberi tanda peringatan risiko di UI (tetap diizinkan diupload)
+RISKY_EXTENSIONS = frozenset(
+    {
+        ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf",
+        ".sh", ".bash", ".zsh", ".php", ".py", ".pl", ".rb", ".jar", ".msi",
+        ".scr", ".com", ".pif", ".hta", ".so", ".elf", ".apk", ".dmg",
+    }
+)
+
+_DEFAULT_CANARY = (
     "FUCK YOU\n"
     "====================================================\n"
     "FILE JEBAKAN (CANARY HONEYPOT) — RANSOMGUARD ACTIVE.\n"
     "Anda baru saja menyentuh berkas jebakan sistem.\n"
     "Aktivitas Anda telah dicatat dengan tanda tangan\n"
     "SHA-256 + HMAC-SHA256, PID sedang dihentikan, dan\n"
-    "berkas aman di vault backup terpisah.\n"
+    "berkas aman di vault backup terenkripsi terpisah.\n"
     "FUCK YOU.\n"
 )
+CANARY_CONTENT = os.environ.get("RANSOMGUARD_CANARY_TEXT", _DEFAULT_CANARY)
 
 
 def _assert_isolated(child: Path, forbidden: Path, label: str) -> None:
@@ -111,7 +109,6 @@ def _assert_isolated(child: Path, forbidden: Path, label: str) -> None:
 
 
 def validate_isolation() -> None:
-    """Pastikan BACKUP_DIR, DATA_DIR, STATE_DIR, dan APP_DIR benar-benar terpisah."""
     _assert_isolated(BACKUP_DIR, DATA_DIR, "BACKUP_DIR vs DATA_DIR")
     _assert_isolated(STATE_DIR, DATA_DIR, "STATE_DIR vs DATA_DIR")
     _assert_isolated(SECRET_DIR, DATA_DIR, "SECRET_DIR vs DATA_DIR")
@@ -120,18 +117,16 @@ def validate_isolation() -> None:
 
 
 def ensure_zones() -> None:
-    """Buat seluruh direktori zona dengan izin ketat."""
     validate_isolation()
-    for d in (DATA_DIR, UPLOAD_DIR, BACKUP_DIR, STATE_DIR, SECRET_DIR):
+    for d in (DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_BACKUP_DIR, STATE_DIR, SECRET_DIR):
         d.mkdir(parents=True, exist_ok=True)
-    # Perketat izin pada direktori rahasia dan state di POSIX
     if os.name == "posix":
         for priv in (STATE_DIR, SECRET_DIR):
             try:
                 priv.chmod(0o700)
             except OSError:
                 pass
-        for pub in (DATA_DIR, UPLOAD_DIR, BACKUP_DIR):
+        for pub in (DATA_DIR, UPLOAD_DIR, BACKUP_DIR, DB_BACKUP_DIR):
             try:
                 pub.chmod(0o750)
             except OSError:
@@ -144,6 +139,7 @@ def describe_zones() -> dict[str, str]:
         "data_dir": str(DATA_DIR),
         "upload_dir": str(UPLOAD_DIR),
         "backup_dir": str(BACKUP_DIR),
+        "db_backup_dir": str(DB_BACKUP_DIR),
         "state_dir": str(STATE_DIR),
         "secret_dir": str(SECRET_DIR),
     }
